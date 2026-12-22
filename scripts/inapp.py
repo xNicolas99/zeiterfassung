@@ -92,6 +92,11 @@ def tree():
         try:
             root = ET.fromstring(adb("exec-out", command))
             nodes = [n for n in root.iter("node") if visible(n)]
+            if any(n.get("package")=="android" and "Pixel Launcher isn" in n.get("text","") for n in nodes):
+                close = match(nodes, "Close app", {"android"})
+                if close is not None:
+                    tap(close)
+                    continue
             if nodes:
                 return nodes
         except (ET.ParseError, Stop):
@@ -464,6 +469,10 @@ def verify():
         raise Stop("stale_update_offer")
     event("verified_no_stale_offer")
     shot("installed-1.0.1-pause")
+    press(CHECK,3)
+    until(lambda: any("Keine neuere Version verfügbar." in text(n) for n in screen(tree())), 75, "check_after_install_failed")
+    event("verified_no_further_update")
+    shot("up-to-date")
 
     stage("timeline")
     press("Zeitachse")
@@ -512,16 +521,14 @@ def verify():
 def run():
     preflight()
     configure_backup()
-    options("Updates")
-    press(CHECK,3)
-    until(lambda: any("Keine neuere Version verfügbar." in text(n) for n in screen(tree())), 75, "check_failed")
-    event("verified_current_release")
-    shot("installed-1.0.0")
-    press("Heute")
-    press("Arbeit beginnen",4)
-    until(lambda: has(tree(), PAUSE), 30, "shift_not_running")
-    shot("shift-before")
-    event("PASS", version="1.0.0", code=4)
+    check_release()
+    download()
+    start_shift()
+    allow_source()
+    confirm_update()
+    verify()
+    event("PASS", version="1.0.1", code=5, screenshots=seq)
+
 
 if __name__ == "__main__":
     if len(sys.argv) != 2:
