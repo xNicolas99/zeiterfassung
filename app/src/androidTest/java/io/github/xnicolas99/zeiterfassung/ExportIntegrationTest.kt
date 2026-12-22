@@ -21,11 +21,27 @@ class ExportIntegrationTest {
     @Test fun nativeA4PagesAndKeystoreSignatureVerifyIndependently() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val from = LocalDate.of(2026, 3, 1)
-        val note = Entry(1, "test-note", "NOTE", from.ms(), "UTC", from.ms(),
-            "Manuell", "", false, JSONObject().put("text", "Testnotiz ".repeat(500)).toString(), "", "", 1, 1)
-        val report = Report(listOf(note.copy(hash = note.digest())), ReportOptions(ReportKind.ARCHIVE, from, from.plusDays(40)))
+        val rows = mutableListOf<Entry>()
+        fun add(kind: String, seconds: Long, data: JSONObject = JSONObject()) {
+            val seq = rows.size + 1L
+            val time = from.plusDays(1).ms() + seconds * 1000
+            val event = Entry(seq, "fixture-$seq", kind, time, "UTC", time,
+                "Manuell", "", false, data.toString(), rows.lastOrNull()?.hash.orEmpty(), "", 1, 1)
+            rows.add(event.copy(hash = event.digest()))
+        }
+        add("START", 8 * 3600 + 17L)
+        add("PAUSE", 12 * 3600L)
+        add("RESUME", 12 * 3600 + 1800L)
+        add("END", 16 * 3600 + 1817L)
+        add("NOTE", 17 * 3600L, JSONObject().put("text", "Testnotiz ".repeat(500)))
+        val report = Report(rows, ReportOptions(ReportKind.ARCHIVE, from, from.plusDays(40),
+            name = "Synthetische Testdaten", employer = "Beispielbetrieb"))
         val out = ByteArrayOutputStream()
         report.writeArchive(out, context.cacheDir)
+        if (InstrumentationRegistry.getArguments().getString("worklogProof") == "yes") {
+            File(context.cacheDir, "proof.zip").writeBytes(out.toByteArray())
+            File(context.cacheDir, "proof.xlsx").outputStream().use { report.writeExcel(it) }
+        }
         val files = mutableMapOf<String, ByteArray>()
         ZipInputStream(out.toByteArray().inputStream()).use { zip ->
             while (true) {
