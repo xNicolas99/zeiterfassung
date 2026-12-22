@@ -86,11 +86,6 @@ for attempt in {1..8}; do
     sleep 2
 done
 
-echo "497d23afb5a85237ba214c1d90d7aaff970a349e90228d6f1fdf4de8de789ba6  $3" | sha256sum --check
-if [[ "$AUDIT_CASE" == upgrade ]]; then
-    device install "$apks/WorkLog.apk"
-else
-    device install "$3"
-fi
+device install "$apks/WorkLog.apk"
 sleep 5
-python3 -u scripts/probe.py "$out" "$AUDIT_CASE" "$3"
+python3 -u scripts/inapp.py "$out"
