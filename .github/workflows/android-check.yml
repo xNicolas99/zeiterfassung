@@ -24,7 +24,7 @@ concurrency:
 jobs:
   check:
     runs-on: ${{ github.repository == 'xNicolas99/zeiterfassung' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && fromJSON('["self-hosted","Linux","X64","zeiterfassung"]') || 'ubuntu-latest' }}
-    timeout-minutes: 30
+    timeout-minutes: ${{ inputs.ui_tests && 50 || 30 }}
     outputs:
       local_emulator: ${{ steps.device.outputs.local_emulator }}
     steps:
@@ -77,8 +77,25 @@ jobs:
             echo 'local_emulator=false' >> "$GITHUB_OUTPUT"
             echo 'Using a GitHub-hosted emulator for the Android tests.' >> "$GITHUB_STEP_SUMMARY"
           fi
+      - name: Run WorkLog on the prepared local Android 15 emulator
+        if: steps.device.outputs.local_emulator == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/ui-apks"
+          cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk "$RUNNER_TEMP/ui-apks/"
+          bash scripts/android-ui.sh "$RUNNER_TEMP/ui-apks" "$RUNNER_TEMP/ui-result"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: inputs.ui_tests
+        if: always() && steps.device.outputs.local_emulator == 'true'
+        with:
+          name: WorkLog-UI
+          path: |
+            ${{ runner.temp }}/ui-result/tests.txt
+            ${{ runner.temp }}/ui-result/*.png
+          if-no-files-found: warn
+          retention-days: 7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.device.outputs.local_emulator == 'false'
         with:
           name: WorkLog-androidTest
           path: app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
@@ -86,9 +103,9 @@ jobs:
           retention-days: 1
 
   android-ui:
-    if: inputs.ui_tests
+    if: inputs.ui_tests && needs.check.outputs.local_emulator == 'false'
     needs: check
-    runs-on: ${{ github.repository == 'xNicolas99/zeiterfassung' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && needs.check.outputs.local_emulator == 'true' && fromJSON('["self-hosted","Linux","X64","zeiterfassung"]') || 'ubuntu-24.04' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -116,7 +133,14 @@ jobs:
             sudo chgrp "$(id -gn)" /dev/kvm
             sudo chmod g+rw /dev/kvm
           fi
-          sdkmanager 'platform-tools' 'emulator' 'system-images;android-35;google_apis;x86_64'
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
+          if [[ ! -x "$sdk/sdkmanager" || ! -x "$sdk/avdmanager" ]]; then
+            bash scripts/setup-android.sh --accept-licenses
+            source scripts/android-env.sh
+            sdk="$(dirname "$WORKLOG_SDKMANAGER")"
+          fi
+          echo "$sdk" >> "$GITHUB_PATH"
+          "$sdk/sdkmanager" --sdk_root="$ANDROID_HOME" 'platform-tools' 'emulator' 'system-images;android-35;google_apis;x86_64'
       - name: Run WorkLog on Android 15
         shell: bash
         run: bash scripts/android-ui.sh "$RUNNER_TEMP/ui-apks" "$RUNNER_TEMP/ui-result"
