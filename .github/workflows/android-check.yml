@@ -1,120 +1,13 @@
-name: Android check (manual)
-
+name: WorkLog Android 15 · live upgrade 1.0.1 to 1.0.2
 on:
   workflow_dispatch:
-    inputs:
-      use_self_hosted:
-        description: Use the owner's dedicated Linux test machine on main only
-        required: false
-        type: boolean
-        default: false
-      check_variants:
-        description: Also lint and build preview and unsigned release APKs without publishing
-        required: false
-        type: boolean
-        default: false
-      ui_tests:
-        description: Test the Android UI on a disposable emulator and save screenshots
-        required: false
-        type: boolean
-        default: false
-
 permissions:
   contents: read
-
-concurrency:
-  group: android-check-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
-  check:
-    runs-on: ${{ inputs.use_self_hosted && github.actor == 'xNicolas99' && github.triggering_actor == 'xNicolas99' && github.repository == 'xNicolas99/zeiterfassung' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && fromJSON('["self-hosted","Linux","X64","zeiterfassung"]') || 'ubuntu-24.04' }}
-    timeout-minutes: ${{ inputs.ui_tests && 50 || 30 }}
-    outputs:
-      local_emulator: ${{ steps.device.outputs.local_emulator }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Require initialized app
-        run: |
-          test -f gradlew && test -f gradle/wrapper/gradle-wrapper.jar && test -d app || {
-            echo "::error::Implement the Android app and commit its verified wrapper before running this workflow."
-            exit 1
-          }
-      - name: Check release safeguards with synthetic data
-        if: runner.environment == 'github-hosted'
-        run: python3 -B -m unittest discover -s scripts/tests
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with:
-          distribution: temurin
-          java-version: '17'
-      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
-      - name: Prepare Android SDK
-        run: bash scripts/setup-android.sh --accept-licenses
-      - name: Run unit tests, lint and debug build
-        run: bash scripts/check-app.sh
-      - name: Check preview and unsigned release APKs without publishing
-        if: inputs.check_variants
-        shell: bash
-        run: |
-          set -euo pipefail
-          source scripts/android-env.sh
-          bash ./gradlew --no-daemon :app:lintPreview :app:assemblePreview :app:lintRelease :app:assembleRelease
-          test -s app/build/outputs/apk/preview/app-preview.apk
-          test -s app/build/outputs/apk/release/app-release-unsigned.apk
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: success()
-        with:
-          name: WorkLog-debug
-          path: app/build/outputs/apk/debug/*.apk
-          if-no-files-found: error
-          retention-days: 7
-      - name: Build Android tests and check emulator availability
-        id: device
-        if: inputs.ui_tests
-        shell: bash
-        run: |
-          set -euo pipefail
-          source scripts/android-env.sh
-          bash ./gradlew --no-daemon :app:assembleDebugAndroidTest
-          if [[ "$RUNNER_ENVIRONMENT" == self-hosted ]] && bash scripts/android-ui.sh --check; then
-            echo 'local_emulator=true' >> "$GITHUB_OUTPUT"
-            echo 'Emulator on the trusted Linux runner.' >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo 'local_emulator=false' >> "$GITHUB_OUTPUT"
-            echo 'Using a GitHub-hosted emulator for the Android tests.' >> "$GITHUB_STEP_SUMMARY"
-          fi
-      - name: Run WorkLog on the prepared local Android 15 emulator
-        if: steps.device.outputs.local_emulator == 'true'
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir "$RUNNER_TEMP/ui-apks"
-          cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk "$RUNNER_TEMP/ui-apks/"
-          bash scripts/android-ui.sh "$RUNNER_TEMP/ui-apks" "$RUNNER_TEMP/ui-result"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always() && steps.device.outputs.local_emulator == 'true'
-        with:
-          name: WorkLog-UI
-          path: |
-            ${{ runner.temp }}/ui-result/tests.txt
-            ${{ runner.temp }}/ui-result/*.png
-          if-no-files-found: warn
-          retention-days: 7
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: steps.device.outputs.local_emulator == 'false'
-        with:
-          name: WorkLog-androidTest
-          path: app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-          if-no-files-found: error
-          retention-days: 1
-
-  android-ui:
-    if: inputs.ui_tests && needs.check.outputs.local_emulator == 'false'
-    needs: check
+  public-update:
+    if: github.repository == 'xNicolas99/zeiterfassung' && github.actor == 'xNicolas99' && github.triggering_actor == 'xNicolas99' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/qa/upgrade-v1.0.2'
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 23
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -123,14 +16,17 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: WorkLog-debug
-          path: ${{ runner.temp }}/ui-apks
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: WorkLog-androidTest
-          path: ${{ runner.temp }}/ui-apks
+      - name: Require available public GitHub API quota
+        shell: bash
+        run: |
+          set -euo pipefail
+          remaining="$(curl --retry 2 -fsS --max-time 20 -H 'User-Agent: WorkLog-Android' \
+            https://api.github.com/rate_limit | jq -er '.resources.core.remaining')"
+          echo "Public requests remaining: $remaining"
+          if ! [[ "$remaining" =~ ^[0-9]+$ ]] || (( remaining < 3 )); then
+            echo "::error::Not enough anonymous GitHub quota. Retry this job on another fresh runner."
+            exit 1
+          fi
       - name: Prepare disposable GitHub runner
         if: runner.environment == 'github-hosted'
         shell: bash
@@ -148,16 +44,30 @@ jobs:
             sdk="$(dirname "$WORKLOG_SDKMANAGER")"
           fi
           echo "$sdk" >> "$GITHUB_PATH"
-          "$sdk/sdkmanager" --sdk_root="$ANDROID_HOME" 'platform-tools' 'emulator' 'system-images;android-35;google_apis;x86_64'
-      - name: Run WorkLog on Android 15
+          "$sdk/sdkmanager" --sdk_root="$ANDROID_HOME" 'platform-tools' 'build-tools;36.0.0' 'emulator' 'system-images;android-35;google_apis;x86_64'
+      - name: Fetch the public stable APKs, checksums and manifests
         shell: bash
-        run: bash scripts/android-ui.sh "$RUNNER_TEMP/ui-apks" "$RUNNER_TEMP/ui-result"
+        run: |
+          set -euo pipefail
+          for version in 1.0.1 1.0.2; do
+            folder="$RUNNER_TEMP/public/$version"
+            mkdir -p "$folder"
+            for file in WorkLog.apk WorkLog.apk.sha256 update.json; do
+              curl --retry 2 --connect-timeout 15 --max-time 150 --max-filesize 209715200 \
+                -fsSL --proto '=https' --proto-redir '=https' \
+                "https://github.com/xNicolas99/zeiterfassung/releases/download/v$version/$file" \
+                -o "$folder/$file"
+            done
+          done
+      - name: Verify both releases, exercise public update and Android confirmation
+        shell: bash
+        run: bash scripts/qa-avd.sh "$RUNNER_TEMP/public" "$RUNNER_TEMP/qa"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: WorkLog-UI
+          name: WorkLog-upgrade-1.0.2
           path: |
-            ${{ runner.temp }}/ui-result/tests.txt
-            ${{ runner.temp }}/ui-result/*.png
+            ${{ runner.temp }}/qa/events.jsonl
+            ${{ runner.temp }}/qa/*.png
           if-no-files-found: warn
           retention-days: 7
