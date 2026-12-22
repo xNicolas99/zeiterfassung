@@ -326,11 +326,18 @@ fun warnings(rows: List<Entry>, date: LocalDate, now: Long = System.currentTimeM
             add("Gerätezeit ist gesprungen. Zeitangaben prüfen.")
     }
     if (enabled("geo")) {
-        val firstStart = clocks.firstOrNull { it.kind == "START" && it.date() == date }
-        val arrival = daily.asSequence()
-            .filter { it.kind == "GEO" && it.date() == date && it.str("event") in setOf("ENTER","VISIT") }
-            .minByOrNull { it.at }
-        if (firstStart != null && arrival != null && abs(arrival.at - firstStart.at) > limit("difference",30) * 60000)
-            add("Ankunft weicht vom Arbeitsbeginn ab")
+        val index = clocks.indexOfFirst { it.kind == "START" && it.date() == date }
+        if (index >= 0) {
+            val start = clocks[index].at
+            // A re-entry during the previous night's shift belongs to that shift.
+            val previousEnd = clocks.getOrNull(index - 1)?.at ?: Long.MIN_VALUE
+            val end = clocks.asSequence().drop(index + 1).firstOrNull { it.kind == "END" }?.at ?: Long.MAX_VALUE
+            val arrival = daily.asSequence()
+                .filter { it.kind == "GEO" && it.at >= previousEnd && it.at < end &&
+                    it.date() == date && it.str("event") in setOf("ENTER","VISIT") }
+                .minByOrNull { abs(it.at - start) }
+            if (arrival != null && abs(arrival.at - start) > limit("difference",30) * 60000)
+                add("Ankunft weicht vom Arbeitsbeginn ab")
+        }
     }
 }

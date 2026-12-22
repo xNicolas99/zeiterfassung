@@ -50,6 +50,17 @@ class OvernightWarningTest {
         assertTrue(wrongArrival in warnings(work.dropLast(1) + work.last().copy(at=at(47)),next,at(48)))
     }
 
+    @Test fun arrivalDuringThePreviousShiftIsNotAnArrivalForTheNextShift() {
+        val work = rows("START" to at(22),"GEO" to at(25),"END" to at(30),
+            "GEO" to at(45,58),"START" to at(46),"END" to at(47),"GEO" to at(47,45))
+            .map { if (it.kind == "GEO") it.copy(payload = """{"event":"ENTER"}""") else it }
+        assertFalse(wrongArrival in warnings(work,next))
+        assertFalse(wrongArrival in warnings(work.filter { it.at != at(45,58) },next))
+        assertTrue(wrongArrival in warnings(work.map {
+            if (it.at == at(45,58)) it.copy(at = at(45)) else it
+        },next))
+    }
+
     @Test fun adjacentSectionsRemainSeparateAndAnEndAtMidnightIsExclusive() {
         val split = rows("START" to at(8),"END" to at(14),"START" to at(14),"END" to at(20))
         assertFalse(tooLong in warnings(split,date))
