@@ -9,6 +9,8 @@
 
 Die Wiederherstellung ist nur in eine leere Datenbank oder bei einem bytegetreu übereinstimmenden Anfang der Historie möglich. Bereits vorhandene abweichende oder jüngere Stände bleiben unverändert. Zwei unabhängig fortgeführte Geräte lassen sich so nicht zusammenführen. Angehängte Dateien werden vor dem Anhängen fehlender Journalzeilen privat zwischengespeichert und geprüft. Ein abgebrochener Vorgang kann unreferenzierte private Dateien hinterlassen. Die Datenbank übernimmt die Zeilen in einer Transaktion. Darstellung, ausgewählte Erinnerungsoptionen und Update-Präferenzen werden anschließend übernommen.
 
+Nach der Bestätigung kannst du die Prüfung noch durch Verlassen des Bildschirms abbrechen. Sobald die Übernahme der Dateien beginnt, führt WorkLog die Übernahme von Journal und Einstellungen auch nach einer Bildschirmdrehung oder einem Seitenwechsel zu Ende. Unter **Sicherung** erscheint der Zeitpunkt der letzten Übernahme. Bei einem Prozessabbruch oder Speicherfehler können Teilschritte fehlen. In diesem Fall die Sicherung vor weiteren Buchungen erneut prüfen und bei kompatiblem Stand erneut übernehmen.
+
 **Wichtig** Lokale Versionen liegen im privaten App-Verzeichnis. Beim Deinstallieren oder Löschen von App-Daten gehen sie verloren. Das gilt auch beim Wechsel von einer Test- zu einer Produktivinstallation. Externe Sicherung vorab prüfen und die alte Installation erst nach erfolgreicher Übernahme aufgeben.
 
 ## Tägliche Sicherung und WebDAV

@@ -36,7 +36,9 @@ Die Vorabversionen zeigen neue stabile Ausgaben an. Wegen der unterschiedlichen 
 
 ### Soll, Ist und Haben
 
-**Statistik → Woche** zeigt das Soll des gewählten Zeitraums. Ist umfasst ausschließlich die tatsächlich gebuchte Arbeitszeit abzüglich erfasster Pausen. Haben ist Ist plus anrechenbare Abwesenheiten und Feiertage. Die Differenz lautet Haben minus Soll. Auszahlungen und manuelle Überträge erscheinen getrennt im Konto.
+Unter **Statistik → Gesamter Zeitraum** gelten Soll, Ist, Anrechnung und Differenz für den ganzen gewählten Tag, die Woche, den Monat oder das Jahr. Dazu zählen auch Tage vor dem Kontobeginn und zukünftige Tage. Ist umfasst die gebuchte Arbeitszeit abzüglich der Pausen. Haben ist Ist plus anrechenbare Abwesenheiten und Feiertage. Die Differenz lautet Haben minus Soll.
+
+Das **Überstundenkonto** weist die tatsächlich berücksichtigten Tage separat aus. Die Kontobewegung im ausgewählten Zeitraum beginnt frühestens am Kontobeginn und endet spätestens heute. Dieselben Grenzen gelten für Auszahlungen, Überträge, Korrekturen und Freizeitausgleich. Der ausgewiesene Freizeitausgleich ist bereits in Haben minus Soll enthalten. Der Kontostand schließt auch die früheren Kontobewegungen seit dem Kontobeginn ein.
 
 Bei 37,5 Wochenstunden an fünf gleich langen Tagen ergeben 30 Stunden Arbeit und ein voll angerechneter Urlaubstag 37:30 Stunden Haben. Damit ist das Soll erfüllt, während Ist bei 30 Stunden bleibt. Ein Feiertag während des Urlaubs wird nur einmal angerechnet. Beim laufenden Kontostand werden die vollständigen Sollzeiten bis einschließlich heute berücksichtigt.
 

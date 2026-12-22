@@ -6,7 +6,7 @@ Lege unter **Optionen → Wochenstunden** zuerst Arbeitswoche, Feiertagsregion u
 
 1. Tippe auf **Heute → Arbeit beginnen**. Die Anzeige zeigt die Nettozeit des aktuellen Kalendertags.
 2. Tippe für jede tatsächliche Unterbrechung auf **Pause beginnen** und bei Rückkehr auf **Pause beenden**. Es gibt keinen pauschalen Pausenabzug.
-3. **Feierabend** schließt den Abschnitt auch bei laufender Pause. Bei einer geteilten Schicht kannst du danach am selben Tag wieder anfangen. Für eine Nachtschicht brauchst du um Mitternacht keine zusätzliche Buchung.
+3. **Feierabend** schließt den Abschnitt auch bei laufender Pause. Bei einer geteilten Schicht kannst du danach am selben Tag wieder anfangen. Für eine Nachtschicht brauchst du um Mitternacht keine zusätzliche Buchung. Die Tagesstatistik teilt Stunden und Pausen an der Tagesgrenze auf. Hinweise zur Schichtlänge und zu fehlenden Pausen berücksichtigen den gesamten Abschnitt vom Arbeitsbeginn bis zum Feierabend. Eine Pause vor Mitternacht zählt also auch nach Mitternacht für dieselbe Schicht.
 4. Über **Kalender → Zeitachse & Korrekturen** kannst du den ausgewählten Tag prüfen. Falsch erfasste Buchungen lassen sich berichtigen. Die früheren Fassungen bleiben im Journal.
 
 ### Arbeitsbeginn vergessen oder falsch erfasst
