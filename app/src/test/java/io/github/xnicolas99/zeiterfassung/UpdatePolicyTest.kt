@@ -28,6 +28,12 @@ class UpdatePolicyTest {
         .put("sha256", digest).put("versionName", "1.10.0")
         .put("versionCode", 42).put("sizeBytes", 3)
 
+    @Test fun missingManifestHasItsOwnStatus() {
+        val index = release()
+        index.getJSONArray("assets").remove(0)
+        assertThrows(MissingManifest::class.java) { parseRelease(index) }
+    }
+
     @Test fun stableReleaseOnly() {
         assertEquals(published, parseRelease(release()))
         for (field in listOf("draft", "prerelease")) {

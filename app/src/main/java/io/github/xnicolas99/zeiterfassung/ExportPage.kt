@@ -7,6 +7,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -16,7 +17,7 @@ import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.temporal.TemporalAdjusters.previousOrSame
 
-private enum class PeriodChoice(val title: String) {
+internal enum class PeriodChoice(val title: String) {
     DAY("Tag"), WEEK("Woche"), MONTH("Monat"), YEAR("Jahr"), CUSTOM("Von – bis"), ALL("Alle Daten")
 }
 
@@ -35,20 +36,22 @@ private fun chooseFile(name: String): Intent = Intent(Intent.ACTION_CREATE_DOCUM
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun ExportPage(rows: List<Entry>, date: LocalDate) {
+internal fun ExportPage(rows: List<Entry>, date: LocalDate,
+                        initialKind: ReportKind = ReportKind.COMPACT, initialPeriod: PeriodChoice = PeriodChoice.MONTH) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var kind by remember { mutableStateOf(ReportKind.COMPACT) }
-    var period by remember { mutableStateOf(PeriodChoice.MONTH) }
-    var anchor by remember { mutableStateOf(date) }
-    var end by remember { mutableStateOf(date) }
-    var name by remember { mutableStateOf("") }
-    var employer by remember { mutableStateOf("") }
-    var geo by remember { mutableStateOf(false) }
-    var map by remember { mutableStateOf(false) }
-    var selection by remember { mutableStateOf(emptySet<String>()) }
-    var pending by remember { mutableStateOf<ReportOptions?>(null) }
-    var reissue by remember { mutableStateOf<Entry?>(null) }
+    var kind by rememberSaveable { mutableStateOf(initialKind) }
+    var period by rememberSaveable { mutableStateOf(initialPeriod) }
+    var anchor by rememberSaveable { mutableStateOf(date) }
+    var end by rememberSaveable { mutableStateOf(date) }
+    var name by rememberSaveable { mutableStateOf("") }
+    var employer by rememberSaveable { mutableStateOf("") }
+    var geo by rememberSaveable { mutableStateOf(false) }
+    var map by rememberSaveable { mutableStateOf(false) }
+    var selection by rememberSaveable { mutableStateOf(emptySet<String>()) }
+    var pending by rememberSaveable { mutableStateOf<ReportOptions?>(null) }
+    var reissue by rememberSaveable { mutableStateOf<String?>(null) }
+    var preview by remember { mutableStateOf<Entry?>(null) }
     var busy by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf("") }
     val bounds = remember(rows) {
@@ -76,7 +79,8 @@ fun ExportPage(rows: List<Entry>, date: LocalDate) {
         PeriodChoice.CUSTOM -> anchor to end
         PeriodChoice.ALL -> bounds
     }
-    val documents = remember(rows, from, to) { rows.active().filter { it.eligibleAttachment(from, to) } }
+    val documents = remember(rows, from, to) { reportAttachments(rows.active(), from, to) }
+    val chosenDocuments = documents.filter { it.file.id in selection }
     val settlements = remember(rows) {
         rows.active().filter { it.kind == "FILE" && it.str("link") == "private-settlement" }.asReversed()
     }
@@ -91,7 +95,7 @@ fun ExportPage(rows: List<Entry>, date: LocalDate) {
             scope.launch {
                 try {
                     if (existing != null) {
-                        val hash = existing.str("sha256")
+                        val hash = existing
                         require(hash.matches(Regex("[a-f0-9]{64}")))
                         val file = File(attachments(context), hash)
                         withContext(Dispatchers.IO) { check(file.inputStream().use { it.reportDigest() } == hash) }
@@ -103,7 +107,7 @@ fun ExportPage(rows: List<Entry>, date: LocalDate) {
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
-                    notice = "Ausgabe fehlgeschlagen. Ziel, Speicherplatz, Anhänge und Integrität prüfen."
+                    notice = "Ausgabe fehlgeschlagen. Prüfe Anhänge und Speicherplatz. Am Speicherort kann eine unvollständige Datei mit lesbaren Daten liegen. Bitte prüfen und ggf. löschen."
                 } finally {
                     busy = false
                 }
@@ -157,6 +161,7 @@ fun ExportPage(rows: List<Entry>, date: LocalDate) {
     if (kind.detailed) {
         Panel("Inhalt und Datenschutz") {
             Text("Enthält auch Notizen und die Änderungshistorie betroffener Einträge. Ortsnamen aus Buchungen bleiben sichtbar. Standortmessungen nur auf Wunsch.")
+            Hint("Schichten über Mitternacht enthalten auch die zugehörigen Buchungen außerhalb des Zeitraums.")
             Toggle("Arbeitsbezogene Standortereignisse", geo) { geo = it }
             if (geo && kind != ReportKind.JSON) Toggle("Koordinatenskizze im PDF", map) { map = it }
             if (kind == ReportKind.ARCHIVE) {
@@ -167,21 +172,29 @@ fun ExportPage(rows: List<Entry>, date: LocalDate) {
                     }
                 }
                 fingerprint?.let { Hint("SHA-256 des Signaturschlüssels auf diesem Gerät\n$it") }
-                for (file in documents) {
-                    Toggle("${file.str("name")} · ${file.date().format(germanDate)}", file.id in selection) {
+                for (document in documents) {
+                    val file = document.file
+                    Toggle(document.label, file.id in selection) {
                         selection = if (it) selection + file.id else selection - file.id
                     }
+                    TextButton({ preview = file }) { Text("Vorschau · Nr. ${file.seq}") }
                 }
             }
         }
     }
 
     Panel("Datei erstellen") {
+        if (kind == ReportKind.ARCHIVE) {
+            Text("Im ZIP enthalten · PDF, JSON, CSV und Signatur")
+            Text(if (geo) "Mit Standortereignissen" else "Ohne Standortereignisse")
+            Text("Ausgewählte Anhänge · ${chosenDocuments.size}")
+            chosenDocuments.forEach { Text(it.label) }
+        }
         Text("Exporte sind unverschlüsselt. Wähle einen geschützten Speicherort.")
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (notice.isNotBlank()) Text(notice)
         Button(
-            enabled = !busy && from <= to, modifier = Modifier.fillMaxWidth(),
+            enabled = !busy && from <= to && chosenDocuments.size == selection.size, modifier = Modifier.fillMaxWidth(),
             onClick = {
                 val options = ReportOptions(kind, from, to, name, employer, geo, map, selection)
                 pending = options
@@ -193,16 +206,18 @@ fun ExportPage(rows: List<Entry>, date: LocalDate) {
     if (settlements.isNotEmpty()) Panel("Abschlussstände") {
         var count by remember { mutableIntStateOf(5) }
         settlements.take(count).forEach { version ->
-            Text("${version.str("report")} · ${version.date().format(germanDate)}")
+            val toDate = version.str("to").takeIf { it.isNotBlank() }?.let(LocalDate::parse) ?: version.date()
+            Text("${version.str("report")} · ${toDate.format(germanDate)}")
             Text("Stand ${stamp(version.recorded)} · Nr. ${version.seq}")
             Action("Original erneut speichern") {
                 if (!busy) {
                     pending = null
-                    reissue = version
+                    reissue = version.str("sha256")
                     save.launch(chooseFile(version.str("name")))
                 }
             }
         }
         if (settlements.size > count) Action("Ältere Stände anzeigen") { count += 10 }
     }
+    preview?.let { AttachmentPreview(it) { preview = null } }
 }

@@ -136,6 +136,9 @@ internal fun ImportPage(places: List<Workplace>, rows: List<Entry>) {
             Text("${result.samples} Einzelmessungen · ${result.invalid} ungültige Datensätze")
             if (result.visits.isEmpty()) Text("Keine sicheren Zuordnungen. Prüfe Format, Zeitangaben und Radien. Einzelmessungen müssen über mindestens zwei Minuten zusammenpassen.")
             if (available.isNotEmpty()) {
+                if (available.any { it.fix.accuracy == null }) {
+                    Text("Für manche Aufenthalte fehlt die Genauigkeit. Bitte Ort und Zeit vor der Übernahme prüfen.")
+                }
                 Toggle("Alle neuen Aufenthalte auswählen", selected.size == available.size) { yes ->
                     selected = if (yes) available.mapTo(hashSetOf()) { it.key } else emptySet()
                 }
@@ -189,13 +192,18 @@ internal fun presence(rows: List<Entry>, date: LocalDate): List<Presence> {
             "ENTER" -> pending.put(key, entry)?.let { visits.add(Presence(it, null, null)) }
             "EXIT" -> {
                 val start = pending.remove(key)
-                if (start == null) visits.add(Presence(entry, null, null))
-                else visits.add(Presence(start, entry, entry.at))
+                if (start != null && linkedVisit(start, entry)) {
+                    visits.add(Presence(start, entry, entry.at))
+                } else {
+                    if (start != null) visits.add(Presence(start, null, null))
+                    visits.add(Presence(entry, null, null))
+                }
             }
         }
     }
     pending.values.forEach { visits.add(Presence(it, null, null)) }
-    return visits.filter { it.entry.at < until && (it.until ?: it.entry.at) >= from }.sortedBy { it.entry.at }
+    return visits.filter { it.entry.at < until && (it.until?.let { end -> end > from } ?: (it.entry.at >= from)) }
+        .sortedBy { it.entry.at }
 }
 
 @Composable
@@ -225,6 +233,7 @@ fun LocationTimeline(rows: List<Entry>, date: LocalDate) {
                 val measurement = if (geo.num("measured") > 0) "Messung ${stamp(geo.num("measured"))}" else "Messzeit fehlt"
                 Text("$measurement · $accuracy\nEmpfang ${stamp(geo.num("received"))}", style = MaterialTheme.typography.bodySmall)
                 if (geo.flag("uncertain") && geo.source != "Import") Text("Unsichere oder verspätete Messung")
+                if (geo.flag("gapBefore")) Text("Erkennungslücke vor diesem Ereignis. Vorherigen Aufenthalt prüfen.")
                 if (geo.str("lat").isNotBlank() && geo.str("lon").isNotBlank())
                     pins.add(Pin(geo.amount("lat"), geo.amount("lon"), "$event · ${stamp(geo.at)}"))
             }

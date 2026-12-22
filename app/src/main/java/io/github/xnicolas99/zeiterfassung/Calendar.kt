@@ -10,7 +10,11 @@ import androidx.compose.material.icons.automirrored.rounded.NoteAdd
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextAlign
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -37,8 +41,17 @@ private fun monthName(date: LocalDate) = date.month.getDisplayName(TextStyle.FUL
 
 @Composable
 private fun PeriodBar(period: String, date: LocalDate, choose: (LocalDate) -> Unit, switch: (String) -> Unit) {
-    Row(Modifier.fillMaxWidth(),horizontalArrangement = Arrangement.SpaceEvenly) {
-        periods.forEach { key -> FilterChip(period == key,{ switch(key) },{ Text(key) }) }
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val columns = if (maxWidth < 308.dp * LocalDensity.current.fontScale) 2 else 4
+        Column {
+            for (labels in periods.chunked(columns)) {
+                Row(Modifier.fillMaxWidth(),horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    labels.forEach { key ->
+                        FilterChip(period == key,{ switch(key) },{ Text(key) },Modifier.weight(1f))
+                    }
+                }
+            }
+        }
     }
     fun shift(n: Long) = when (period) {
         "Woche" -> date.plusWeeks(n)
@@ -54,7 +67,8 @@ private fun PeriodBar(period: String, date: LocalDate, choose: (LocalDate) -> Un
             "Woche" -> "${span.first.format(germanDate).take(6)} – ${span.second.format(germanDate)}"
             "Jahr" -> date.year.toString()
             else -> date.format(germanDate)
-        },fontWeight = FontWeight.Bold,style = MaterialTheme.typography.titleMedium)
+        },modifier = Modifier.weight(1f),textAlign = TextAlign.Center,
+            fontWeight = FontWeight.Bold,style = MaterialTheme.typography.titleMedium)
         IconButton({ choose(shift(1)) }) { Icon(Icons.Rounded.ChevronRight,"Weiterblättern") }
     }
 }
@@ -103,17 +117,40 @@ private fun MonthGrid(rows: List<Entry>,data: List<Day>,date: LocalDate,choose: 
 }
 
 @Composable
-fun CalendarPage(rows: List<Entry>,date: LocalDate,choose: (LocalDate) -> Unit,go: (String) -> Unit) {
-    var period by rememberSaveable { mutableStateOf("Monat") }
+private fun periodTime(rows: List<Entry>): Long {
+    val context = LocalContext.current
+    val running = remember(rows) { rows.clocks().lastOrNull()?.takeUnless { it.kind == "END" } }
+    fun read() = context.clockReading(running).timer
+    var time by remember(rows) { mutableLongStateOf(read()) }
+    LifecycleResumeEffect(rows) {
+        time = read()
+        onPauseOrDispose { }
+    }
+    LaunchedEffect(rows) {
+        while (true) {
+            delay(if (running == null) 60_000L else 5_000L)
+            time = read()
+        }
+    }
+    return time
+}
+
+internal fun Day.compTime() = if (type == "Freizeitausgleich")
+    (target - credit - net).coerceAtLeast(0L) else 0L
+
+@Composable
+fun CalendarPage(rows: List<Entry>, date: LocalDate, choose: (LocalDate) -> Unit, go: (String) -> Unit,
+                 period: String, switch: (String) -> Unit) {
     val bounds = span(date,period)
-    val data = remember(rows,bounds) { days(rows,bounds.first,bounds.second) }
+    val time = periodTime(rows)
+    val data = remember(rows,bounds,time) { days(rows,bounds.first,bounds.second,time) }
     val current = data.first { it.date == date }
     Panel("") {
-        PeriodBar(period,date,choose) { period = it }
+        PeriodBar(period,date,choose,switch)
         when (period) {
             "Monat" -> MonthGrid(rows,data,date,choose)
             "Jahr" -> data.groupBy { it.date.month }.values.forEach { month ->
-                TextButton({ choose(month.first().date); period = "Monat" }) {
+                TextButton({ choose(month.first().date); switch("Monat") }) {
                     PairLine(monthName(month.first().date),"${duration(month.sumOf { it.net })} h")
                 }
             }
@@ -196,14 +233,15 @@ fun workGroups(rows: List<Entry>,from: Long,until: Long,key: String,now: Long = 
 }
 
 @Composable
-fun AnalysisPage(rows: List<Entry>,date: LocalDate,choose: (LocalDate) -> Unit,go: (String) -> Unit) {
-    var period by rememberSaveable { mutableStateOf("Woche") }
+fun AnalysisPage(rows: List<Entry>, date: LocalDate, choose: (LocalDate) -> Unit, go: (String) -> Unit,
+                 period: String, switch: (String) -> Unit) {
+    val time = periodTime(rows)
     val (from,to) = span(date,period)
-    val now = LocalDate.now()
+    val now = time.local().toLocalDate()
     val account = accountStart(rows,now)
-    val data = remember(rows,from,to) { days(rows,from,to) }
+    val data = remember(rows,from,to,time) { days(rows,from,to,time) }
     val until = minOf(now,to)
-    val prev by produceState<Long?>(null,account,from,rows) {
+    val prev by produceState<Long?>(null,account,from,rows,now) {
         value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
             days(rows,account,minOf(from.minusDays(1),now)).sumOf { it.delta }
         }
@@ -214,7 +252,7 @@ fun AnalysisPage(rows: List<Entry>,date: LocalDate,choose: (LocalDate) -> Unit,g
     val credit = data.sumOf { it.credit }
     val target = data.sumOf { it.target }
     Panel("") {
-        PeriodBar(period,date,choose) { period = it }
+        PeriodBar(period,date,choose,switch)
         Meter("Haben / Soll",data)
         PairLine("Soll",duration(target))
         PairLine("Ist · gearbeitet",duration(worked))
@@ -229,7 +267,7 @@ fun AnalysisPage(rows: List<Entry>,date: LocalDate,choose: (LocalDate) -> Unit,g
     Panel("Überstundenkonto") {
         PairLine("Auszahlung",signed(changes.filter { it.str("type") == "Auszahlung" }.sumOf { it.num("seconds") }))
         PairLine("Überträge & Korrekturen",signed(changes.filter { it.str("type") != "Auszahlung" }.sumOf { it.num("seconds") }))
-        PairLine("Freizeitausgleich",duration(data.filter { it.type == "Freizeitausgleich" }.sumOf { it.target-it.credit }))
+        PairLine("Freizeitausgleich",duration(data.sumOf { it.compTime() }))
         PairLine("Kontobewegung",signed(counted.sumOf { it.delta }))
         PairLine("Stand bis ${until.format(germanDate)}",prev?.let { signed(it + counted.sumOf { d -> d.delta }) } ?: "…")
         Hint("Ab ${account.format(germanDate)} bis maximal heute. Das heutige Tagessoll ist bereits berücksichtigt.")
@@ -249,8 +287,8 @@ fun AnalysisPage(rows: List<Entry>,date: LocalDate,choose: (LocalDate) -> Unit,g
             if (part.isEmpty()) null else { running += part.sumOf { it.delta }; k to running }
         },true)
     }
-    Bars("Arbeitsorte",workGroups(rows,from.ms(),to.plusDays(1).ms(),"place"))
-    Bars("Unternehmen",workGroups(rows,from.ms(),to.plusDays(1).ms(),"company"))
+    Bars("Arbeitsorte",workGroups(rows,from.ms(),to.plusDays(1).ms(),"place",time))
+    Bars("Unternehmen",workGroups(rows,from.ms(),to.plusDays(1).ms(),"company",time))
     TaskStats(rows,from,to)
     LeaveSummary(rows,date.year)
     Action("Bericht erstellen") { go("Export") }

@@ -133,20 +133,20 @@ private fun LeaveForm(rows: List<Entry>, initialDate: LocalDate, current: Entry?
 }
 
 @Composable
-fun VacationPage(rows: List<Entry>, date: LocalDate, go: (String) -> Unit) {
-    var year by remember(date) { mutableIntStateOf(date.year) }
+fun VacationPage(rows: List<Entry>, date: LocalDate, choose: (LocalDate) -> Unit, onExport: () -> Unit) {
+    val year = date.year
     var planning by remember(date) { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween) {
-        IconButton({ year--; planning = false }) { Icon(Icons.Rounded.ChevronLeft, "Vorjahr") }
+        IconButton({ choose(date.minusYears(1)); planning = false }) { Icon(Icons.Rounded.ChevronLeft, "Vorjahr") }
         Text(year.toString(), style = MaterialTheme.typography.titleLarge)
-        IconButton({ year++; planning = false }) { Icon(Icons.Rounded.ChevronRight, "Folgejahr") }
+        IconButton({ choose(date.plusYears(1)); planning = false }) { Icon(Icons.Rounded.ChevronRight, "Folgejahr") }
     }
     LeaveSummary(rows, year)
     if (planning) {
         LeaveForm(rows, date.withYear(year), null) {
             planning = false
-            if (it != null) year = it.year
+            if (it != null) choose(it)
         }
     } else {
         Button({ planning = true }, Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
@@ -155,8 +155,9 @@ fun VacationPage(rows: List<Entry>, date: LocalDate, go: (String) -> Unit) {
     }
     key(year) { EntitlementForm(rows, year) }
     val history = remember(rows, year) {
-        rows.filter { (it.kind == "LEAVE" && year in it.date().year..it.leaveEnd().year) ||
-            (it.kind == "ENTITLEMENT" && it.date().year == year) }
+        val jan = LocalDate.of(year, 1, 1)
+        (rows.leaveHistory(jan, jan.plusYears(1).minusDays(1)) +
+            rows.filter { it.kind == "ENTITLEMENT" && it.date().year == year }).sortedBy { it.seq }
     }
     val selected = remember(rows, year) {
         rows.active().filter { it.kind == "LEAVE" && year in it.date().year..it.leaveEnd().year }
@@ -184,10 +185,14 @@ fun VacationPage(rows: List<Entry>, date: LocalDate, go: (String) -> Unit) {
     }
     Panel("Urlaubsnachweis") {
         Hint("Wähle im Export den Urlaubsnachweis für ein Jahr oder einen eigenen Zeitraum.")
-        Action("Zum PDF-Export") { go("Export") }
+        Action("Zum PDF-Export") { onExport() }
     }
     if (history.isNotEmpty()) Panel("Verlauf $year") {
+        val latest = history.associateBy { it.id }
+        val first = history.asReversed().associateBy { it.id }
         for (entry in history.asReversed()) {
+            val version = if (latest[entry.id] == entry) "Aktuell" else "Frühere Fassung"
+            Hint("Nr. ${first[entry.id]?.seq} · $version")
             Text(entry.description())
             Hint("${stamp(entry.recorded)} · ${entry.source}" + if (entry.reason.isBlank()) "" else " · ${entry.reason}")
         }

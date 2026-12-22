@@ -137,7 +137,7 @@ private class ReportPdf(private val report: Report, private val pdf: PdfDocument
     private fun totals() {
         val ds = report.days
         val summary = listOf("NETTO" to ds.sumOf { it.net }, "SOLL" to ds.sumOf { it.target },
-            "ANGERECHNET" to ds.sumOf { it.credit }, "SALDO" to ds.sumOf { it.delta })
+            "ANGERECHNET" to ds.sumOf { it.credit }, "TAGESDIFFERENZEN" to ds.sumOf { it.delta })
         fit(66f)
         rect(36f, y, 559f, y + 51f, ink)
         summary.forEachIndexed { index, (title, raw) ->
@@ -146,6 +146,8 @@ private class ReportPdf(private val report: Report, private val pdf: PdfDocument
             text(duration(raw), x, y + 38f, 15f, Color.WHITE, true, width = 115f)
         }
         y += 63f
+        if (opts.kind == ReportKind.OVERTIME || opts.kind.settlement)
+            paragraph("Die Übersicht umfasst den gesamten Zeitraum einschließlich geplanter Tage. Das Zeitkonto folgt nach der Tabelle.", color = muted)
         paragraph("Brutto ${duration(ds.sumOf { it.gross })}   ·   Pause ${duration(ds.sumOf { it.pause })}   ·   Kontobuchungen ${duration(ds.sumOf { it.adjustment })}", true)
         paragraph("Dauer in Stunden und Minuten. Die Summe wird vor der Anzeige sekundengenau berechnet. Beginn und Ende zeigen den ersten und letzten Zeitpunkt je Tag.", color = muted)
     }
@@ -177,9 +179,9 @@ private class ReportPdf(private val report: Report, private val pdf: PdfDocument
 
     private fun account() {
         heading("Kontobewegungen")
-        val changes = report.current.filter { it.kind == "ADJUST" && it.at in report.startMs until report.untilMs }
+        val changes = report.changes
         if (changes.isEmpty()) paragraph("Keine manuellen Kontobuchungen im Zeitraum.")
-        for (e in changes.sortedBy { it.at }) {
+        for (e in changes) {
             paragraph("${e.date().format(germanDate)}   ·   ${e.str("type")}   ·   ${duration(e.num("seconds"))}   ${e.reason}")
         }
         val today = opts.now.reportDate()
@@ -202,9 +204,9 @@ private class ReportPdf(private val report: Report, private val pdf: PdfDocument
             }
         }
         heading("Verlauf der Urlaubsanträge")
-        val requests = report.all.filter {
-            it.kind == "LEAVE" && it.date() <= opts.to && it.leaveEnd() >= opts.from
-        }
+        val requests = report.all.leaveHistory(opts.from, opts.to)
+        val first = requests.asReversed().associateBy { it.id }
+        val latest = requests.associateBy { it.id }
         if (requests.isEmpty()) paragraph("Keine Anträge im Zeitraum.")
         for (e in requests) {
             val end = e.leaveEnd().format(germanDate)
@@ -212,7 +214,8 @@ private class ReportPdf(private val report: Report, private val pdf: PdfDocument
             val half = if (JSONObject(e.payload).optBoolean("half")) " · halbtags" else ""
             fit(36f)
             paragraph("${e.date().format(germanDate)} – $end   ·   $state$half", true)
-            paragraph("Nr. ${e.seq}   ·   ${stamp(e.recorded)}   ·   ${e.source}   ${e.reason}", color = muted)
+            val status = if (latest[e.id] == e) "Aktuell" else "Frühere Fassung"
+            paragraph("Antrag Nr. ${first[e.id]?.seq} · $status · ${stamp(e.recorded)} · ${e.source}   ${e.reason}", color = muted)
         }
     }
 
@@ -230,6 +233,14 @@ private class ReportPdf(private val report: Report, private val pdf: PdfDocument
     }
 
     private fun timeline() {
+        if (report.shifts.isNotEmpty()) {
+            heading("Arbeitsabschnitte")
+            for (shift in report.shifts) {
+                val context = if (shift.events.any(report::contextOnly)) " · mit Kontext außerhalb des Zeitraums" else ""
+                paragraph("${stamp(shift.start)} – ${shift.end?.let(::stamp) ?: "offen"}$context", true)
+                paragraph("Im Zeitraum ${stamp(shift.from)} – ${stamp(shift.until)} · netto ${duration(shift.netMs / 1000)} h")
+            }
+        }
         heading("Ereignisse und Änderungen")
         paragraph("Alle Versionen betroffener Einträge in zeitlicher Reihenfolge. Eine Stornierung bewahrt das Original. Standortdaten sind Schätzungen und keine Arbeitsbestätigung.", color = muted)
         val history = report.history
@@ -241,7 +252,9 @@ private class ReportPdf(private val report: Report, private val pdf: PdfDocument
                 versions[e.id] != e.seq -> "Korrektur"
                 else -> "Original"
             }
-            paragraph("${stamp(e.at)}   ·   ${descriptions[e.kind] ?: e.kind}   ·   $action   ·   Nr. ${e.seq} / ${versions[e.id]}", true)
+            val date = if (e.kind == "ADJUST") e.date().format(germanDate) else stamp(e.at)
+            val context = if (report.contextOnly(e)) "Kontext · " else ""
+            paragraph("$context$date   ·   ${descriptions[e.kind] ?: e.kind}   ·   $action   ·   Nr. ${e.seq} / ${versions[e.id]}", true)
             paragraph("Erfasst ${stamp(e.recorded)}   ·   ${e.source}   ·   Ursprungszone ${e.zone}   ${e.reason}", color = muted)
             paragraph(e.description())
             y += 5f
@@ -298,9 +311,10 @@ private class ReportPdf(private val report: Report, private val pdf: PdfDocument
         }
         if (report.files.isNotEmpty()) {
             heading("Beigefügte Dokumente im Archiv")
-            for (file in report.files) {
+            for (document in report.documents) {
+                val file = document.file
                 fit(36f)
-                paragraph("${file.str("name")}   ·   ${stamp(file.recorded)}", true)
+                paragraph("${document.label} · ${stamp(file.recorded)}", true)
                 paragraph("SHA-256   ${file.str("sha256")}", color = muted)
             }
         }

@@ -2,11 +2,17 @@
 
 WorkLog führt ein persönliches Arbeitszeitkonto auf dem Gerät. Die Zeiterfassung braucht weder Anmeldung noch Netzwerk. Arbeitsbeginn, Pausen und Feierabend lassen sich direkt im Dashboard buchen. Projekte, Urlaub, Standorte, Berichte und verschlüsselte Sicherungen sind Teil derselben nativen Kotlin-App.
 
-**WorkLog v1.0.0** · Android 9 oder neuer · Versionscode 4
+**WorkLog v1.0.1** · Android 9 oder neuer · Versionscode 5
 
-[**Stabile APK herunterladen**](https://github.com/xNicolas99/zeiterfassung/releases/download/v1.0.0/WorkLog.apk) · [SHA-256](https://github.com/xNicolas99/zeiterfassung/releases/download/v1.0.0/WorkLog.apk.sha256) · [Versionshinweise](https://github.com/xNicolas99/zeiterfassung/releases/tag/v1.0.0)
+[**Stabile APK herunterladen**](https://github.com/xNicolas99/zeiterfassung/releases/download/v1.0.1/WorkLog.apk) · [SHA-256](https://github.com/xNicolas99/zeiterfassung/releases/download/v1.0.1/WorkLog.apk.sha256) · [Versionshinweise](https://github.com/xNicolas99/zeiterfassung/releases/tag/v1.0.1)
 
 Unter **Optionen → Updates → Auf Updates prüfen** sucht die App nach einer neueren stabilen Version. Die tägliche Prüfung ist standardmäßig aktiv. Android fragt vor der Installation nach. Vor dem täglichen Einsatz bitte den [Prüfstand und die Grenzen](docs/STATUS.md) lesen.
+
+## Update von 1.0.0
+
+Die stabile App installiert das Update über **Optionen → Updates → Auf Updates prüfen → Update herunterladen**. Vor dem Installieren unter **Optionen → Sicherung & Wiederherstellung** das Passwort zweimal eingeben und **Für automatische Sicherungen speichern** wählen. Eine getrennte externe Sicherung ist empfehlenswert. **Installation vorbereiten** antippen, gegebenenfalls WorkLog als Installationsquelle zulassen und die Android-Rückfrage bestätigen. Bestehende Daten bleiben auf dem Gerät.
+
+[Änderungen in 1.0.1](docs/1.0.1.md) · [Ablauf bei laufender Arbeit](docs/RELEASES.md)
 
 ## Wechsel von RC1 oder RC2
 
@@ -69,9 +75,9 @@ Für eine lokale, nicht debuggierbare Test-APK mit der Endung `.preview` und dem
 
 ```bash
 ./gradlew :app:lintPreview :app:assemblePreview
-bash scripts/check-preview.sh app/build/outputs/apk/preview/app-preview.apk v1.0.0-rc.2
+bash scripts/check-preview.sh app/build/outputs/apk/preview/app-preview.apk v1.0.1-rc.2
 ```
 
 Der [Workflow für Vorabversionen](.github/workflows/preview.yml) erstellt einen Entwurf mit dem Testschlüssel des GitHub-Runners. Vor einem Wechsel zwischen lokalen und veröffentlichten Testpaketen immer eine externe Datensicherung anlegen. Weitere Hinweise zu [Testsignatur und Umzug](docs/RELEASES.md).
 
-Die Release-ID lautet `io.github.xnicolas99.zeiterfassung`. Für v1.0.0 erfolgte die Signierung außerhalb von GitHub. Der reguläre [produktive Workflow](.github/workflows/release.yml) bleibt bis zur Einrichtung der geschützten Umgebung und ausdrücklichen Freigabe gesperrt. Keine personenbezogenen Testdaten, APKs, Passwörter oder Signaturschlüssel in Git übernehmen.
+Die Release-ID lautet `io.github.xnicolas99.zeiterfassung`. Für v1.0.0 und v1.0.1 erfolgt die Signierung außerhalb von GitHub. Der reguläre [produktive Workflow](.github/workflows/release.yml) bleibt bis zur Einrichtung der geschützten Umgebung und ausdrücklichen Freigabe gesperrt. Keine personenbezogenen Testdaten, APKs, Passwörter oder Signaturschlüssel in Git übernehmen.

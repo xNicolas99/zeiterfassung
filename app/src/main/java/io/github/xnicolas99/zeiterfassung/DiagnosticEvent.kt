@@ -32,6 +32,8 @@ enum class DiagnosticEvent(val area: String, val label: String) {
     GEO_MAP_FAILED("Standort", "Karte konnte nicht geladen werden"),
     GEO_ADDRESS_FAILED("Standort", "Adresssuche ohne Ergebnis"),
     GEO_IMPORT_FAILED("Standort", "Standortimport fehlgeschlagen"),
+    UPDATE_NO_RELEASE("Updates", "Keine stabile Version bei GitHub"),
+    UPDATE_NO_MANIFEST("Updates", "Veröffentlichung ohne abrufbare update.json"),
     UPDATE_CURRENT("Updates", "Keine neuere stabile Version gefunden"),
     UPDATE_AVAILABLE("Updates", "Neue stabile Version verfügbar"),
     UPDATE_CHECK_FAILED("Updates", "Update-Prüfung fehlgeschlagen"),

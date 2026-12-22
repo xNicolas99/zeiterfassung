@@ -10,6 +10,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -73,7 +74,7 @@ internal suspend fun importDocument(context: Context, uri: Uri, date: LocalDate,
     }
 }
 
-private fun checkedFile(context: Context, entry: Entry): File {
+internal fun checkedFile(context: Context, entry: Entry): File {
     require(entry.kind == "FILE" && !entry.str("link").startsWith("private-"))
     val hash = entry.str("sha256")
     require(hash.matches(Regex("[a-f0-9]{64}")))
@@ -82,11 +83,24 @@ private fun checkedFile(context: Context, entry: Entry): File {
     return file
 }
 
+/** Call only after explicit consent to share with an external viewer. */
+internal suspend fun openDocument(context: Context, file: Entry) {
+    require(file.str("mime") in allowedTypes)
+    val target = withContext(Dispatchers.IO) { checkedFile(context, file) }
+    val uri = FileProvider.getUriForFile(context, "${context.packageName}.attachments", target,
+        displayFilename(file.str("name")))
+    val intent = Intent(Intent.ACTION_VIEW).setDataAndType(uri, file.str("mime"))
+        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    context.startActivity(Intent.createChooser(intent, "Anhang öffnen"))
+}
+
 @Composable
 fun Attach(rows: List<Entry>, date: LocalDate, link: String) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var selected by remember { mutableStateOf<Entry?>(null) }
+    var selected by rememberSaveable { mutableStateOf<Long?>(null) }
+    var importDay by rememberSaveable { mutableStateOf<LocalDate?>(null) }
+    var importLink by rememberSaveable { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf<Entry?>(null) }
     val files = remember(rows, date, link) {
@@ -111,25 +125,39 @@ fun Attach(rows: List<Entry>, date: LocalDate, link: String) {
     }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val target = importDay
+        val relation = importLink
+        importDay = null
+        importLink = null
         if (uri != null) perform("Import fehlgeschlagen. Dateityp, Größe und freien Speicher prüfen.") {
-            withContext(Dispatchers.IO) { importDocument(context, uri, date, link) }
+            require(target != null && relation != null && relation == link)
+            withContext(Dispatchers.IO) { importDocument(context, uri, target, relation) }
             context.tell("Anhang importiert")
         }
     }
     val save = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { response ->
-        val file = selected
+        val seq = selected
         selected = null
         val uri = response.data?.data
-        if (file != null && uri != null && response.resultCode == Activity.RESULT_OK) {
-            perform("Prüfung oder Kopieren fehlgeschlagen") {
-                withContext(Dispatchers.IO) { copyVersion(context, checkedFile(context, file), uri) }
+        if (uri != null && response.resultCode == Activity.RESULT_OK) {
+            perform("Kopieren fehlgeschlagen. Bitte unvollständige Kopie am Ziel löschen.") {
+                withContext(Dispatchers.IO) {
+                    val file = ledger(context).rows().active().single { it.seq == seq && it.str("link") == link }
+                    copyVersion(context, checkedFile(context, file), uri)
+                }
                 context.tell("Kopie geprüft")
             }
         }
     }
     Hint("Nur zulässige eigene Dateien bis 64 MiB. Originale bleiben auch in verschlüsselten Sicherungen erhalten.")
     if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-    Action("Dokument oder Foto hinzufügen") { if (!busy) picker.launch(allowedTypes) }
+    Action("Dokument oder Foto hinzufügen") {
+        if (!busy) {
+            importDay = date
+            importLink = link
+            picker.launch(allowedTypes)
+        }
+    }
     for (file in files) {
         val name = displayFilename(file.str("name"))
         val mime = file.str("mime")
@@ -144,7 +172,7 @@ fun Attach(rows: List<Entry>, date: LocalDate, link: String) {
             TextButton(
                 enabled = !busy && mime in allowedTypes,
                 onClick = {
-                    selected = file
+                    selected = file.seq
                     save.launch(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
                         addCategory(Intent.CATEGORY_OPENABLE)
                         type = mime
@@ -164,12 +192,7 @@ fun Attach(rows: List<Entry>, date: LocalDate, link: String) {
                 TextButton({
                     confirm = null
                     perform("Datei nicht verfügbar oder Integritätsprüfung fehlgeschlagen") {
-                        val target = withContext(Dispatchers.IO) { checkedFile(context, file) }
-                        val uri = FileProvider.getUriForFile(context, "${context.packageName}.attachments", target,
-                            displayFilename(file.str("name")))
-                        val intent = Intent(Intent.ACTION_VIEW).setDataAndType(uri, file.str("mime"))
-                            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                        context.startActivity(Intent.createChooser(intent, "Anhang öffnen"))
+                        openDocument(context,file)
                     }
                 }) { Text("App wählen") }
             }
@@ -177,12 +200,13 @@ fun Attach(rows: List<Entry>, date: LocalDate, link: String) {
     }
 }
 
-internal fun noteSections(rows: List<Entry>, date: LocalDate): Map<String, String> {
+internal fun noteSections(rows: List<Entry>, date: LocalDate?): Map<String, String> {
     val clocks = rows.clocks()
     val result = linkedMapOf("" to "Ganzer Tag")
     var start: Entry? = null
     fun include(begin: Entry, end: Entry?) {
-        if (begin.at >= date.plusDays(1).ms() || (end?.at ?: System.currentTimeMillis()) <= date.ms()) return
+        if (date != null && (begin.at >= date.plusDays(1).ms() ||
+                (end?.at ?: System.currentTimeMillis()) <= date.ms())) return
         result[begin.id] = "${stamp(begin.at)} – ${end?.let { stamp(it.at) } ?: "offen"} · Nr. ${begin.seq}"
     }
     for (row in clocks) {
@@ -196,57 +220,102 @@ internal fun noteSections(rows: List<Entry>, date: LocalDate): Map<String, Strin
     return result
 }
 
+class NoteGuard {
+    internal var changed = false
+    internal var pending by mutableStateOf<(() -> Unit)?>(null)
+
+    fun leave(action: () -> Unit) {
+        if (changed) pending = action else action()
+    }
+}
+
+internal fun noteTitle(note: Entry, sections: Map<String, String>): String {
+    val id = note.str("section")
+    if (id.isEmpty()) return "Tagesnotiz"
+    return sections[id] ?: "Früherer Abschnitt · ${note.str("sectionLabel")}"
+}
+
 @Composable
-fun NotesPage(rows: List<Entry>, date: LocalDate) {
-    var day by remember(date) { mutableStateOf(date) }
-    var edit by remember(day) { mutableStateOf<Entry?>(null) }
-    var body by remember(day) { mutableStateOf("") }
-    var reason by remember(day) { mutableStateOf("") }
-    var section by remember(day) { mutableStateOf("") }
+fun NotesPage(rows: List<Entry>, date: LocalDate, guard: NoteGuard = remember { NoteGuard() }) {
+    var day by rememberSaveable(date) { mutableStateOf(date) }
+    var editingSeq by rememberSaveable(day) { mutableStateOf<Long?>(null) }
+    val edit = rows.firstOrNull { it.seq == editingSeq && it.kind == "NOTE" }
+    var body by rememberSaveable(day) { mutableStateOf("") }
+    var reason by rememberSaveable(day) { mutableStateOf("") }
+    var section by rememberSaveable(day) { mutableStateOf("") }
     var cancel by remember(day) { mutableStateOf<Entry?>(null) }
     val sections = remember(rows, day) { noteSections(rows, day) }
     val notes = remember(rows, day) { rows.active().filter { it.kind == "NOTE" && it.date() == day } }
+    val labels = remember(rows, day) {
+        // A correction may move a referenced shift outside the note's original day.
+        if (notes.any { it.str("section") !in sections }) noteSections(rows,null) else sections
+    }
     val writer = rememberWriter()
+    val dirty = body != edit?.str("text").orEmpty() || reason.isNotEmpty() ||
+        section != edit?.str("section").orEmpty()
+    SideEffect { guard.changed = dirty }
+    DisposableEffect(guard) {
+        onDispose { guard.changed = false; guard.pending = null }
+    }
     fun reset() {
-        edit = null
+        editingSeq = null
         body = ""
         reason = ""
         section = ""
     }
-    Panel(if (edit == null) "Neue Notiz" else "Notiz korrigieren") {
-        DateField("Arbeitstag", day) { day = it }
-        Choice("Zuordnung", sections[section] ?: "Früherer Abschnitt", sections.values.toList()) { choice ->
+    guard.pending?.let { action ->
+        AlertDialog(
+            onDismissRequest = { guard.pending = null },
+            title = { Text("Entwurf verwerfen?") },
+            text = { Text("Die Änderungen an deiner Notiz wurden noch nicht gespeichert.") },
+            dismissButton = { TextButton({ guard.pending = null }) { Text("Weiter bearbeiten") } },
+            confirmButton = { TextButton({
+                guard.pending = null
+                reset()
+                guard.changed = false
+                action()
+            }) { Text("Verwerfen") } }
+        )
+    }
+    Panel(if (editingSeq == null) "Neue Notiz" else "Notiz korrigieren") {
+        DateField("Arbeitstag", day) { next -> if (next != day) guard.leave { day = next } }
+        Choice("Zuordnung", labels[section] ?: "Früherer Abschnitt", sections.values.toList()) { choice ->
             section = sections.entries.first { it.value == choice }.key
         }
         Field("Tätigkeit, Ticket oder Besonderheit", body) { body = it.take(16000) }
         if (edit != null) Field("Änderungsgrund (optional)", reason) { reason = it }
         Hint("Alle Fassungen bleiben erhalten. Keine vertraulichen Daten ohne Erlaubnis übernehmen.")
         Button(
-            enabled = body.isNotBlank() && !writer.saving, modifier = Modifier.fillMaxWidth(),
+            enabled = body.isNotBlank() && !writer.saving && (editingSeq == null || edit != null),
+            modifier = Modifier.fillMaxWidth(),
             onClick = {
                 val editing = edit
                 val payload = JSONObject().put("text", body.trim()).put("date", day.toString())
-                    .put("section", section).put("sectionLabel", sections[section] ?: editing?.str("sectionLabel"))
+                    .put("section", section).put("sectionLabel", labels[section] ?: editing?.str("sectionLabel"))
                 val change = if (editing == null) Change("NOTE", day.ms(), payload)
                 else Change("NOTE", editing.at, payload, editing.id, "Korrektur", reason, expected = editing.seq)
                 writer.save(after = { reset() }) { revise(listOf(change)) }
             }
         ) { Text("Notiz speichern") }
-        if (edit != null) Action("Bearbeitung abbrechen") { reset() }
+        if (edit != null) Action("Bearbeitung abbrechen") { guard.leave { reset() } }
     }
 
     for (note in notes.asReversed()) {
-        Panel(note.str("sectionLabel").ifEmpty { "Tagesnotiz" }) {
+        Panel(noteTitle(note, labels)) {
             Text(note.str("text"))
             Hint("${stamp(note.recorded)} · ${note.source}")
             Row {
                 TextButton({
-                    edit = note
-                    body = note.str("text")
-                    reason = ""
-                    section = note.str("section")
+                    guard.leave {
+                        editingSeq = note.seq
+                        body = note.str("text")
+                        reason = ""
+                        section = note.str("section")
+                    }
                 }) { Text("Bearbeiten") }
-                TextButton({ cancel = note }) { Text("Stornieren") }
+                TextButton({
+                    if (note.id == edit?.id) guard.leave { cancel = note } else cancel = note
+                }) { Text("Stornieren") }
             }
         }
     }

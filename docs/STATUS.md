@@ -1,4 +1,10 @@
-# Anforderungsliste und Prüfung · 1.0.0
+# Anforderungsliste und Prüfung
+
+## Version 1.0.1 · Versionscode 5
+
+Die [Änderungsübersicht](1.0.1.md) ordnet die Korrekturen den 38 Befunden aus der Prüfung der Version 1.0.0 zu. Ältere Prüfstände beschreiben die damaligen Versionen.
+
+## Version 1.0.0
 
 Die [stabile Version 1.0.0](https://github.com/xNicolas99/zeiterfassung/releases/tag/v1.0.0) hat Versionscode 4. Die Abschnittsnummern entsprechen dem Entwicklungsauftrag.
 

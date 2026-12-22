@@ -15,32 +15,94 @@ fun duration(seconds: Long): String = (if (seconds < 0) "−" else "") +
     String.format(Locale.ROOT,"%02d:%02d", abs(seconds) / 3600, abs(seconds) / 60 % 60)
 
 val clockKinds = setOf("START","PAUSE","RESUME","END")
-fun List<Entry>.clocks() = active().filter { it.kind in clockKinds }.sortedBy { it.at }
+// Half-open intervals: finish a pause, close the old shift, open the next one,
+// then begin a new pause. Equal timestamps must not depend on insertion order.
+internal fun Entry.boundaryOrder() = when (kind) {
+    "RESUME" -> 0
+    "END" -> 1
+    "START" -> 2
+    else -> 3
+}
+
+private fun allows(previous: String?, next: String) = when (next) {
+    "START" -> previous == null || previous == "END"
+    "PAUSE" -> previous == "START" || previous == "RESUME"
+    "RESUME" -> previous == "PAUSE"
+    "END" -> previous == "START" || previous == "PAUSE" || previous == "RESUME"
+    else -> false
+}
+
+fun List<Entry>.clocks(): List<Entry> {
+    val result = active().filter { it.kind in clockKinds }.sortedBy { it.at }
+    var i = 0
+    var ordered: MutableList<Entry>? = null
+    while (i < result.size) {
+        var end = i + 1
+        while (end < result.size && result[end].at == result[i].at) end++
+        if (end > i) {
+            val list = ordered ?: result.toMutableList().also { ordered = it }
+            val group = list.subList(i, end)
+            group.sortBy { it.boundaryOrder() }
+            // v1.0.0 allowed zero-duration corrections. Keep previously valid
+            // history readable, even when it needs the original tie order.
+            if ((i until end).any { !allows(list.getOrNull(it-1)?.kind, list[it].kind) }) {
+                for (j in i until end) list[j] = result[j]
+            }
+        }
+        i = end
+    }
+    return ordered ?: result
+}
 fun status(rows: List<Entry>) = when (rows.clocks().lastOrNull()?.kind) {
     "START", "RESUME" -> "WORK"
     "PAUSE" -> "BREAK"
     else -> "OFF"
 }
 
-fun validateClocks(rows: List<Entry>) {
-    var state = "OFF"
+fun validateClocks(rows: List<Entry>, existingThrough: Long = 0L) {
+    var previous: Entry? = null
+    var start: Entry? = null
     for (row in rows.clocks()) {
-        state = when {
-            row.kind == "START" && state == "OFF" -> "WORK"
-            row.kind == "END" && state != "OFF" -> "OFF"
-            row.kind == "PAUSE" && state == "WORK" -> "BREAK"
-            row.kind == "RESUME" && state == "BREAK" -> "WORK"
-            else -> throw IllegalArgumentException("Widersprüchliche Buchung am ${stamp(row.at)}. Bitte Zeitfolge prüfen.")
+        require(allows(previous?.kind, row.kind)) {
+            "Widersprüchliche Buchung am ${stamp(row.at)}. Bitte Zeitfolge prüfen."
         }
+        if (row.kind == "START") start = row
+        if (row.kind == "END" && start != null && maxOf(start.seq,row.seq) > existingThrough)
+            require(row.at > start.at) { "Das Ende muss nach dem Arbeitsbeginn liegen." }
+        if (previous?.kind == "PAUSE" && maxOf(previous.seq,row.seq) > existingThrough)
+            require(row.at > previous.at) { "Das Pausenende muss nach dem Pausenbeginn liegen." }
+        previous = row
     }
 }
 
 fun drift(first: Entry, last: Entry): Boolean = first.boot >= 0 && first.boot == last.boot &&
     abs((last.recorded - first.recorded) - (last.elapsed - first.elapsed)) > 60_000
 
+internal data class ClockBasis(val wall: Long, val elapsed: Long, val boot: Int)
+
+data class ClockReading(val wall: Long, val timer: Long, val seq: Long?) : java.io.Serializable {
+    val deviates get() = abs(timer - wall) > 60_000
+    fun selected(useTimer: Boolean?): Long {
+        require(!deviates || useTimer != null) { "Uhrzeit geändert. Bitte die Buchung in der App bestätigen." }
+        return if (useTimer == true) timer else wall
+    }
+
+    fun reason(useTimer: Boolean?) = if (!deviates) "" else
+        "Uhrzeit geprüft · Gerätezeit ${stamp(wall)} · Timer ${stamp(timer)} · gewählt: " +
+            (if (useTimer == true) "Timer" else "Gerätezeit")
+}
+
+internal fun clockReading(last: Entry?, now: Long, elapsed: Long, boot: Int, restored: ClockBasis? = null): ClockReading {
+    val basis = restored ?: last?.let {
+        ClockBasis(it.recorded + it.num("timerOffset"), it.elapsed, it.boot)
+    }
+    val timer = if (basis == null || boot < 0 || basis.boot != boot || elapsed < basis.elapsed) now
+        else basis.wall + (elapsed - basis.elapsed)
+    return ClockReading(now, timer, last?.seq)
+}
+
 fun liveNow(last: Entry?, now: Long, elapsed: Long, boot: Int): Long =
-    if (last == null || boot == -1 || last.boot != boot || elapsed < last.elapsed) now
-    else last.recorded + elapsed - last.elapsed
+    clockReading(last, now, elapsed, boot).timer
 
 data class Day(
     val date: LocalDate, val start: Long?, val end: Long?, val gross: Long, val pause: Long,
@@ -217,8 +279,12 @@ fun warnings(rows: List<Entry>, date: LocalDate): List<String> = buildList {
     if (enabled("break") && ((d.net > 6 * 3600 && d.pause < limit("short",30) * 60) ||
             (d.net > 9 * 3600 && d.pause < limit("extended",45) * 60))) add("Pausenzeiten prüfen")
     if (enabled("rest") && d.start != null) {
-        val prev = clocks.lastOrNull { it.at < date.ms() }
-        if (prev?.kind == "END" && d.start - prev.at < limit("min",11) * 3600000) add("Kurze Ruhezeit")
+        val minimum = limit("min",11) * 3_600_000L
+        if (clocks.indices.any { i ->
+            val start = clocks[i]
+            val prev = clocks.getOrNull(i - 1)
+            start.kind == "START" && prev?.kind == "END" && start.date() == date && start.at - prev.at < minimum
+        }) add("Kurze Ruhezeit")
     }
     if (enabled("open") && d.start != null && d.end == null && date < LocalDate.now()) add("Arbeitsende fehlt")
     if (enabled("conflict")) {
@@ -227,7 +293,9 @@ fun warnings(rows: List<Entry>, date: LocalDate): List<String> = buildList {
             add("Gerätezeit ist gesprungen. Zeitangaben prüfen.")
     }
     if (enabled("geo") && d.start != null) {
-        val arrival = daily.firstOrNull { it.kind == "GEO" && it.date() == date && it.str("event") in setOf("ENTER","VISIT") }
+        val arrival = daily.asSequence()
+            .filter { it.kind == "GEO" && it.date() == date && it.str("event") in setOf("ENTER","VISIT") }
+            .minByOrNull { it.at }
         if (arrival != null && abs(arrival.at - d.start) > limit("difference",30) * 60000) add("Ankunft weicht vom Arbeitsbeginn ab")
     }
 }

@@ -117,6 +117,68 @@ fun ledger(context: Context) = (context.applicationContext as WorkLog).store
 fun prefs(context: Context) = context.getSharedPreferences("worklog", Context.MODE_PRIVATE)
 fun attachments(context: Context) = File(context.filesDir, "attachments").apply { mkdirs() }
 
+// Uptime belongs to one device. These local anchors are neither exported nor
+// part of an Entry, so restoring a journal does not change any original hashes.
+private fun Context.clockBases() = getSharedPreferences("clock-bases", Context.MODE_PRIVATE)
+
+private fun Context.bindTimers(entries: List<Entry>) {
+    if (entries.isEmpty()) return
+    // Persist before the Room commit. Interrupted writes can only leave an
+    // unused anchor, never an imported timer running on the source's uptime.
+    val anchor = JSONObject().put("wall",System.currentTimeMillis())
+        .put("elapsed",SystemClock.elapsedRealtime())
+        .put("boot",Settings.Global.getInt(contentResolver, Settings.Global.BOOT_COUNT, -1)).toString()
+    val edit = clockBases().edit()
+    entries.forEach { edit.putString(it.hash, anchor) }
+    check(edit.commit()) { "Lokale Zeitbasis konnte nicht gespeichert werden." }
+}
+
+internal fun timersToBind(rows: List<Entry>, existingThrough: Long): List<Entry> {
+    val clocks = rows.clocks()
+    // Include all parts of an open shift in case a pause is later cancelled.
+    val open = clocks.drop(clocks.indexOfLast { it.kind == "END" } + 1)
+    val tasks = rows.active().filter { it.kind == "TASK" && it.num("end") == 0L }
+    return (open + tasks).filter { it.seq > existingThrough }
+}
+
+internal fun Context.clockReading(last: Entry?): ClockReading {
+    val restored = last?.let { clockBases().getString(it.hash, null) }?.let {
+        val data = JSONObject(it)
+        ClockBasis(data.getLong("wall"), data.getLong("elapsed"), data.getInt("boot"))
+    }
+    return clockReading(last, System.currentTimeMillis(), SystemClock.elapsedRealtime(),
+        Settings.Global.getInt(contentResolver, Settings.Global.BOOT_COUNT, -1), restored)
+}
+
+internal fun newClockChange(
+    history: List<Entry>, kind: String, at: Long, source: String, place: String, company: String,
+    placeId: String, reading: ClockReading, useTimer: Boolean?
+): Change {
+    val clocks = history.clocks()
+    val last = clocks.lastOrNull()
+    require(reading.seq == last?.takeUnless { it.kind == "END" }?.seq) {
+        "Die Buchung hat sich geändert. Bitte erneut prüfen."
+    }
+    val chosen = reading.selected(useTimer)
+    require(kind in clockKinds && at <= chosen) { "Uhrzeit ist ungültig." }
+    require(last == null || last.at <= at) { "Zuletzt gebuchte Zeit liegt später. Systemzeit prüfen." }
+    val starting = kind == "START"
+    val assignment = if (starting) history.active().lastOrNull { it.kind == "PROFILE" }
+        else clocks.lastOrNull { it.kind == "START" }
+    val location = if (starting && place.isNotBlank()) place else assignment?.str("place").orEmpty()
+    val employer = if (starting && (placeId.isNotBlank() || company.isNotBlank())) company
+        else assignment?.str("company").orEmpty()
+    val id = if (starting) placeId else assignment?.str("placeId").orEmpty()
+    val data = JSONObject().put("place",location).put("company",employer)
+        .put("mode",assignment?.str("mode").orEmpty().ifBlank { "Arbeit" })
+    if (id.isNotBlank()) data.put("placeId",id)
+    if (reading.deviates) {
+        data.put("wallTime",reading.wall).put("timerTime",reading.timer)
+        if (useTimer == true) data.put("timerOffset",reading.timer - reading.wall)
+    }
+    return Change(kind, at, data, source = source, reason = reading.reason(useTimer))
+}
+
 data class Change(
     val kind: String, val at: Long = System.currentTimeMillis(), val data: JSONObject = JSONObject(),
     val id: String = UUID.randomUUID().toString(), val source: String = "Manuell",
@@ -148,8 +210,13 @@ class Ledger @Inject constructor(private val db: JournalDb, @param:ApplicationCo
                 now,c.source,c.reason,c.deleted,c.data.toString(),previous?.hash.orEmpty(),"",monotone,boot)
             appended += row.copy(hash = row.digest())
         }
-        if (events.any { it.kind in clockKinds }) validateClocks(history + appended)
+        if (events.any { it.kind in clockKinds }) validateClocks(history + appended, history.size.toLong())
         if (events.any { it.kind in setOf("LEAVE","ENTITLEMENT","ABSENCE") }) validateVacation(history + appended)
+        if (events.any { it.kind == "END" && it.deleted } && history.clocks().lastOrNull()?.kind == "END") {
+            // Undoing a completed shift may reopen a previously imported clock.
+            val reopened = (history + appended).clocks().lastOrNull()?.takeUnless { it.kind == "END" }
+            if (reopened != null) context.bindTimers(listOf(reopened))
+        }
         db.journal().append(appended)
         appended
     }
@@ -162,21 +229,32 @@ class Ledger @Inject constructor(private val db: JournalDb, @param:ApplicationCo
     suspend fun revise(changes: List<Change>) { write { changes } }
 
     suspend fun clock(kind: String, at: Long = System.currentTimeMillis(), source: String = "Live",
-                      place: String = "", company: String = "") {
+                      place: String = "", company: String = "", reading: ClockReading? = null,
+                      useTimer: Boolean? = null, placeId: String = "") {
         write { history ->
-            require(kind in clockKinds && at <= System.currentTimeMillis()) { "Uhrzeit ist ungültig." }
-            val profile = history.active().lastOrNull { it.kind == "PROFILE" }
-            val last = history.clocks().lastOrNull()
-            require(last == null || last.at <= at) { "Zuletzt gebuchte Zeit liegt später. Systemzeit prüfen." }
-            val data = JSONObject().put("place",place.ifBlank { profile?.str("place").orEmpty() })
-                .put("company",company.ifBlank { profile?.str("company").orEmpty() })
-                .put("mode",profile?.str("mode").orEmpty().ifBlank { "Arbeit" })
-            listOf(Change(kind,at,data,source=source))
+            val check = reading ?: context.clockReading(history.clocks().lastOrNull()?.takeUnless { it.kind == "END" })
+            val effective = reading?.selected(useTimer) ?: at
+            listOf(newClockChange(history,kind,effective,source,place,company,placeId,check,useTimer))
         }
     }
 
     suspend fun workStart(at: Long, expectedStartSeq: Long?, reason: String) {
         write { listOf(workStartChange(it, at, expectedStartSeq, reason, System.currentTimeMillis())) }
+    }
+
+    suspend fun manualContinuation(at: Long, resumeAt: Long? = null, interruption: Boolean = false) {
+        write { history ->
+            require(at <= System.currentTimeMillis()) { "Zeitpunkt liegt in der Zukunft." }
+            val start = history.clocks().lastOrNull { it.kind == "START" && it.at <= at }
+                ?: throw IllegalArgumentException("Bitte zuerst den Arbeitsbeginn eintragen.")
+            val data = JSONObject().put("place",start.str("place")).put("company",start.str("company"))
+                .put("mode",if (interruption) "Arbeitsunterbrechung" else start.str("mode"))
+            if (start.str("placeId").isNotBlank()) data.put("placeId",start.str("placeId"))
+            if (resumeAt == null) listOf(Change("END",at,data)) else {
+                require(resumeAt > at && resumeAt <= System.currentTimeMillis()) { "Zeitraum prüfen." }
+                listOf(Change("PAUSE",at,data),Change("RESUME",resumeAt,data))
+            }
+        }
     }
 
     // Both halves of the break belong to one transaction. No open pause can survive a crash.
@@ -197,8 +275,9 @@ class Ledger @Inject constructor(private val db: JournalDb, @param:ApplicationCo
             "Abweichender Datenstand oder beschädigtes Archiv. Bestehende Daten bleiben unverändert."
         }
         rows.forEach { JSONObject(it.payload); ZoneId.of(it.zone) }
-        validateClocks(rows)
+        validateClocks(rows, rows.size.toLong())
         validateVacation(rows)
+        context.bindTimers(timersToBind(rows, local.size.toLong()))
         db.journal().append(rows.drop(local.size))
     }
 }

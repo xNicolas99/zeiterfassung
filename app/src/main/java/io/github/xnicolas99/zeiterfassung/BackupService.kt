@@ -114,9 +114,12 @@ internal fun validateServer(url: String) {
 private fun String.isPortableFlag() = startsWith("reminder:") || this == "updateDaily" || this == "updateWifi"
 
 private fun backupSettings(context: Context) = JSONObject().apply {
-    for ((k, v) in prefs(context).all) {
+    val options = prefs(context)
+    for ((k, v) in options.all) {
         if ((k == "theme" && v is String) || (k.isPortableFlag() && v is Boolean)) put(k, v)
     }
+    for (nudge in Nudge.entries) put(nudge.key, options.getBoolean(nudge.key, nudge.default))
+    ReminderHours(options.getInt("noticeStart",9),options.getInt("noticeEnd",18)).save(this)
 }
 
 internal fun backupVersions(context: Context): List<File> =
@@ -137,7 +140,8 @@ internal suspend fun createVersion(context: Context, password: CharArray): File 
                     out.fd.sync()
                 }
                 val checked = temp.inputStream().use { PortableBackup.read(it, password) }
-                check(checked.rows == snapshot.rows && checked.created == snapshot.created)
+                check(checked.rows == snapshot.rows && checked.created == snapshot.created &&
+                    reminderHours(checked.settings) == reminderHours(snapshot.settings))
                 check(temp.renameTo(result))
                 val config = prefs(context)
                 config.edit().putLong("lastBackup", snapshot.created).apply()
@@ -167,7 +171,8 @@ internal suspend fun copyVersion(context: Context, file: File, uri: Uri) = withC
 }
 
 internal data class BackupPreview(
-    val created: Long, val records: Int, val files: Int, val head: String?, val compatible: Boolean
+    val created: Long, val records: Int, val files: Int, val head: String?, val compatible: Boolean,
+    val repairs: List<Repair>, val hours: ReminderHours?, val openShift: Long?, val runningTasks: Int
 )
 
 internal suspend fun inspectBackup(
@@ -186,18 +191,18 @@ internal suspend fun inspectBackup(
                     PortableBackup.read(it, password, if (confirmed != null) staging else null)
                 }
                 val current = ledger(context).rows()
+                val compatible = current.size <= data.rows.size && current.indices.all { data.rows[it] == current[it] }
+                val clocks = data.rows.clocks()
+                val open = if (clocks.lastOrNull()?.kind == "END") null else clocks.lastOrNull { it.kind == "START" }?.at
                 val preview = BackupPreview(data.created, data.rows.size, data.rows.fileIds().size,
-                    data.rows.lastOrNull()?.hash, current.size <= data.rows.size &&
-                        current.indices.all { data.rows[it] == current[it] })
+                    data.rows.lastOrNull()?.hash, compatible,
+                    if (compatible) repairPlan(data.rows, attachments(context)) else emptyList(),
+                    reminderHours(data.settings), open,
+                    data.rows.active().count { it.kind == "TASK" && it.num("end") == 0L })
                 if (confirmed != null) {
                     check(preview == confirmed && preview.compatible)
-                    val target = attachments(context).apply { mkdirs() }
-                    // Only new, content-addressed, verified files. No overwriting live files.
-                    for (hash in data.rows.fileIds()) {
-                        val dest = File(target, hash)
-                        if (dest.exists()) check(dest.inputStream().use { it.reportDigest() } == hash)
-                        else check(File(staging, hash).renameTo(dest))
-                    }
+                    restoreFiles(data.rows, confirmed.repairs, staging, attachments(context),
+                        File(context.noBackupFilesDir, "restore-quarantine"))
                     ledger(context).restore(data.rows)
                     val edit = prefs(context).edit()
                     for (key in data.settings.keys()) {
@@ -205,7 +210,14 @@ internal suspend fun inspectBackup(
                         if (key == "theme" && value is String) edit.putString(key, value)
                         if (key.isPortableFlag() && value is Boolean) edit.putBoolean(key, value)
                     }
-                    edit.apply()
+                    preview.hours?.let {
+                        edit.putInt("noticeStart",it.start).putInt("noticeEnd",it.end)
+                    }
+                    check(edit.commit())
+                    preview.hours?.let {
+                        check(prefs(context).getInt("noticeStart",-1) == it.start &&
+                            prefs(context).getInt("noticeEnd",-1) == it.end)
+                    }
                     scheduleReminders(context)
                     registerPlaces(context)
                 }

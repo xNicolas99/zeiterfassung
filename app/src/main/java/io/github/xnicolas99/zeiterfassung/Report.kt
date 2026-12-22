@@ -31,7 +31,7 @@ internal data class ReportOptions(
     val name: String = "", val employer: String = "",
     val geo: Boolean = false, val map: Boolean = false,
     val selected: Set<String> = emptySet(), val now: Long = System.currentTimeMillis()
-) {
+) : java.io.Serializable {
     val filename: String get() = "WorkLog-${kind.name}-$from-${to}_$now.${kind.extension}"
 }
 
@@ -40,8 +40,66 @@ internal fun Long?.reportTime(): String = this?.let {
     DateTimeFormatter.ofPattern("HH:mm:ss").format(Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()))
 } ?: "–"
 
-internal fun Entry.eligibleAttachment(from: LocalDate, to: LocalDate): Boolean =
-    kind == "FILE" && !deleted && !str("link").startsWith("private-") && date() in from..to
+internal fun List<Entry>.leaveHistory(from: LocalDate, to: LocalDate): List<Entry> {
+    val affected = filter { it.kind == "LEAVE" && it.date() <= to && it.leaveEnd() >= from }
+        .mapTo(hashSetOf()) { it.id }
+    return filter { it.kind == "LEAVE" && it.id in affected }
+}
+
+internal data class ReportAttachment(val file: Entry, val leave: Entry?) {
+    val assignment: String get() = if (leave != null)
+        "Urlaub ${leave.date().format(germanDate)} – ${leave.leaveEnd().format(germanDate)} · ${leave.str("state")} · Nr. ${leave.seq}"
+    else "Arbeitstag ${file.date().format(germanDate)}"
+    val label: String get() = "${file.str("name")} · ${file.num("size")} Byte\n$assignment · Anhang Nr. ${file.seq}"
+}
+
+internal fun reportAttachments(current: List<Entry>, from: LocalDate, to: LocalDate): List<ReportAttachment> {
+    val requests = current.filter { it.kind == "LEAVE" }.associateBy { it.id }
+    return current.mapNotNull { file ->
+        if (file.kind != "FILE" || file.deleted) return@mapNotNull null
+        val link = file.str("link")
+        if (link.startsWith("private-")) return@mapNotNull null
+        val request = requests[link]
+        val visible = if (request != null) request.date() <= to && request.leaveEnd() >= from
+            else link.isBlank() && file.date() in from..to
+        if (visible) ReportAttachment(file, request) else null
+    }
+}
+
+internal data class ReportShift(
+    val events: List<Entry>, val from: Long, val until: Long, val netMs: Long
+) {
+    val start get() = events.first().at
+    val end get() = events.last().takeIf { it.kind == "END" }?.at
+}
+
+// Keep each overlapping shift intact for the timeline, but count only the selected interval.
+private fun shiftContext(rows: List<Entry>, from: Long, until: Long, now: Long): List<ReportShift> {
+    val result = mutableListOf<ReportShift>()
+    val shift = mutableListOf<Entry>()
+    fun include() {
+        if (shift.isEmpty()) return
+        val left = maxOf(from, shift.first().at)
+        val right = minOf(until, shift.last().takeIf { it.kind == "END" }?.at ?: now)
+        if (right <= left) return
+        val net = shift.indices.sumOf { i ->
+            val e = shift[i]
+            if (e.kind == "START" || e.kind == "RESUME")
+                (minOf(shift.getOrNull(i+1)?.at ?: now, right) - maxOf(e.at, left)).coerceAtLeast(0L)
+            else 0L
+        }
+        result += ReportShift(shift.toList(), left, right, net)
+    }
+    for (event in rows.clocks()) {
+        shift += event
+        if (event.kind == "END") {
+            include()
+            shift.clear()
+        }
+    }
+    include()
+    return result
+}
 
 private val reportKinds = setOf(
     "TIME", "ACCOUNT", "START", "PAUSE", "RESUME", "END", "NOTE", "TASK", "LEAVE", "ABSENCE", "ENTITLEMENT", "ADJUST", "MODEL"
@@ -55,15 +113,20 @@ internal class Report(val all: List<Entry>, val options: ReportOptions) {
     val untilMs = options.to.plusDays(1).ms()
     val current = all.active()
     val days: List<Day> = days(all, options.from, options.to, options.now)
-    val files = current.filter {
-        options.kind == ReportKind.ARCHIVE && it.id in options.selected &&
-            it.eligibleAttachment(options.from, options.to)
-    }
+    val documents = if (options.kind == ReportKind.ARCHIVE)
+        reportAttachments(current, options.from, options.to).filter { it.file.id in options.selected }
+        else emptyList()
+    val files = documents.map { it.file }
+    val changes = current.filter { it.kind == "ADJUST" && it.date() in options.from..options.to }
+        .sortedBy { it.date() }
+    val shifts by lazy { shiftContext(all, startMs, untilMs, options.now) }
+    fun contextOnly(e: Entry) = e.kind in clockKinds && e.at !in startMs until untilMs
 
     private fun relevant(e: Entry): Boolean = when (e.kind) {
         "LEAVE" -> e.date() <= options.to && e.leaveEnd() >= options.from
         "TASK" -> e.at < untilMs && (e.num("end").takeIf { it > 0L } ?: options.now) > startMs
-        "GEO" -> e.at < untilMs && (e.at >= startMs || e.num("end") >= startMs)
+        "GEO" -> e.at < untilMs && (e.at >= startMs ||
+            (e.str("event") == "VISIT" && e.num("end") > startMs))
         else -> e.date() in options.from..options.to
     }
 
@@ -74,6 +137,7 @@ internal class Report(val all: List<Entry>, val options: ReportOptions) {
     val history: List<Entry> by lazy {
         val allowed = all.filter { it.kind in reportKinds || (options.geo && it.kind == "GEO") }
         val ids = allowed.filter { relevant(it) }.mapTo(mutableSetOf()) { it.id }
+        for (shift in shifts) shift.events.mapTo(ids) { it.id }
         if (options.kind.detailed) allowed.filter { it.id in ids } else emptyList()
     }
 
@@ -100,7 +164,15 @@ internal class Report(val all: List<Entry>, val options: ReportOptions) {
                 put("holiday", d.holiday)
             })
         })
-        .put("events", JSONArray().apply { for (event in history) put(event.json()) })
+        .put("events", JSONArray().apply { for (event in history) put(event.json().apply {
+            if (contextOnly(event)) put("contextOnly", true)
+        }) })
+        .put("shifts", JSONArray().apply {
+            for (shift in shifts) put(JSONObject().put("start",shift.start)
+                .put("end",shift.end ?: JSONObject.NULL)
+                .put("countedFrom",shift.from).put("countedUntil",shift.until)
+                .put("netMillis",shift.netMs).put("eventSeq",JSONArray(shift.events.map { it.seq })))
+        })
         .put("attachments", JSONArray().apply { for (file in files) put(file.json()) })
 
     fun table() = sequence {

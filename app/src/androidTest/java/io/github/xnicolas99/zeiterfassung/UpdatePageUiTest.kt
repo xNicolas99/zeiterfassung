@@ -44,7 +44,7 @@ class UpdatePageUiTest {
         openUpdates()
         screenshot("ui-updates.png")
 
-        val release = PublishedRelease("v1.0.1", 8L * 1024 * 1024, "Testdaten · Neue stabile Version")
+        val release = PublishedRelease("v1.0.2", 8L * 1024 * 1024, "Testdaten · Neue stabile Version")
         val assets = JSONArray()
         for (name in listOf("WorkLog.apk", "WorkLog.apk.sha256", "update.json")) {
             assets.put(JSONObject().put("name", name).put("state", "uploaded")
@@ -64,7 +64,7 @@ class UpdatePageUiTest {
                 p.edit().putString("updateRelease", index.toString())
                     .putString("updateManifest", manifest.toString()).apply()
             }
-            ui.onNodeWithText("Verfügbar · 1.0.1").performScrollTo().assertIsDisplayed()
+            ui.onNodeWithText("Verfügbar · 1.0.2").performScrollTo().assertIsDisplayed()
             ui.onNodeWithText(release.notes).performScrollTo().assertIsDisplayed()
             ui.onNodeWithText("WorkLog.apk · 8192 KiB").performScrollTo().assertIsDisplayed()
             ui.onNodeWithText("Update herunterladen").assertDoesNotExist()

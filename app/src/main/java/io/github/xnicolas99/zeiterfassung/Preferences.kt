@@ -11,6 +11,8 @@ import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
@@ -72,8 +74,9 @@ fun SettingsPage(rows: List<Entry>,go: (String) -> Unit,theme: String,change: (S
 
 fun readHours(input: String, max: Int = 744): Long {
     val value = input.trim().replace(',','.')
-    val seconds = if (Regex("[0-9]{1,4}:[0-5][0-9]").matches(value)) {
-        value.substringBefore(':').toLong()*3600 + value.substringAfter(':').toLong()*60
+    val seconds = if (Regex("[0-9]{1,4}:[0-5][0-9](:[0-5][0-9])?").matches(value)) {
+        val parts = value.split(':').map(String::toLong)
+        parts[0]*3600 + parts[1]*60 + parts.getOrElse(2) { 0L }
     } else {
         require(Regex("[0-9]{1,4}([.][0-9]{1,4})?").matches(value)) { "Stunden als 37,5 oder 37:30 eintragen." }
         (value.toBigDecimal() * 3600.toBigDecimal()).setScale(0,RoundingMode.HALF_UP).toLong()
@@ -92,79 +95,127 @@ fun distribute(weekly: Long, selected: List<Boolean>): List<Long> {
     }
 }
 
+internal fun editableHours(seconds: Long): String =
+    duration(seconds) + if (seconds % 60 == 0L) "" else ":%02d".format(java.util.Locale.ROOT,kotlin.math.abs(seconds % 60))
+
+internal fun Model.validateTargets() {
+    val week = schedule.sum()
+    require(week > 0) { "Mindestens einen Arbeitstag wählen." }
+    if (mode == workModels.first()) return
+    val month = if (mode == workModels[1]) week * 52 / 12 else fixed
+    // Every weekday occurs at least four times, with equality in a 28-day February.
+    require(month > 0 && month * schedule.max() <= 86400L * 4 * week) {
+        "Das Monatssoll muss positiv sein und auch im Februar auf höchstens 24 Stunden pro Tag passen. Mehr Arbeitstage wählen oder das Soll reduzieren."
+    }
+}
+
+internal data class ModelDraft(
+    val weekly: String, val selected: List<Boolean>, val custom: Boolean,
+    val values: List<String>, val mode: String, val state: String, val fixed: String
+) : java.io.Serializable {
+    fun schedule() = if (custom) values.map { readHours(it,24) } else distribute(readHours(weekly,168),selected)
+    fun model(): Model = Model(state,mode,schedule(),if (mode == workModels[2]) readHours(fixed) else runCatching { readHours(fixed) }.getOrDefault(624000L)).also { it.validateTargets() }
+
+    fun individual(enabled: Boolean): ModelDraft {
+        val plan = schedule()
+        return if (enabled) copy(custom = true, values = plan.map(::editableHours))
+        else copy(custom = false, selected = plan.map { it > 0 }, weekly = editableHours(plan.sum()))
+    }
+}
+
+internal fun Entry?.modelDraft(): ModelDraft {
+    val model = model()
+    val schedule = model.schedule
+    val selected = schedule.map { it > 0 }
+    // Older versions saved only seconds. Check the exact distribution including its remainder.
+    val uneven = schedule.sum() > 0 && distribute(schedule.sum(),selected) != schedule
+    return ModelDraft(editableHours(schedule.sum()),selected,uneven || this?.flag("custom") == true,
+        schedule.map(::editableHours),model.mode,model.state,editableHours(model.fixed))
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ModelPage(rows: List<Entry>) {
     val writer = rememberWriter()
     val models = rows.active().filter { it.kind == "MODEL" }.sortedBy { it.date() }
-    var date by remember { mutableStateOf(LocalDate.now()) }
+    var date by rememberSaveable { mutableStateOf(LocalDate.now()) }
+    var draft by rememberSaveable { mutableStateOf<ModelDraft?>(null) }
+    val record = models.lastOrNull { it.date() <= date }
+    val initial = remember(record) { record.modelDraft() }
+    val form = draft ?: initial
+    var approve by rememberSaveable(date) { mutableStateOf(false) }
+    var changedDate by rememberSaveable { mutableStateOf(false) }
+    fun setDate(value: LocalDate) {
+        if (value != date) {
+            changedDate = draft != null
+            date = value
+        }
+    }
     Panel("Sollzeit festlegen") {
-        DateField("Gültig ab",date) { date = it }
+        DateField("Gültig ab",date,::setDate)
         if (date.dayOfWeek != DayOfWeek.MONDAY) {
-            TextButton({ date = date.minusDays(date.dayOfWeek.value - 1L) }) {
+            TextButton({ setDate(date.minusDays(date.dayOfWeek.value - 1L)) }) {
                 Text("Ab Wochenbeginn übernehmen")
             }
         }
-        val record = models.lastOrNull { it.date() <= date }
-        val model = record.model()
-        key(date,record?.seq) {
-            var weekly by rememberSaveable { mutableStateOf(duration(model.schedule.sum())) }
-            var selected by remember { mutableStateOf(model.schedule.map { it > 0 }) }
-            var custom by remember { mutableStateOf(model.schedule.filter { it > 0 }.distinct().size > 1) }
-            var values by remember { mutableStateOf(model.schedule.map { duration(it) }) }
-            var mode by remember { mutableStateOf(model.mode) }
-            var state by remember { mutableStateOf(model.state) }
-            var fixed by remember { mutableStateOf(duration(model.fixed)) }
-            var approve by remember { mutableStateOf(false) }
-            fun plan() = if (custom) values.map { readHours(it,24) } else distribute(readHours(weekly,168),selected)
-            if (!custom) {
-                Field("Wochenstunden",weekly) { weekly = it }
-                Hint("Zum Beispiel 37,5 oder 37:30. Wähle die regulären Arbeitstage.")
-                Row(Modifier.fillMaxWidth(),horizontalArrangement = Arrangement.SpaceBetween) {
-                    weekdays.forEachIndexed { i,label ->
-                        Column(horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally) {
-                            Text(label)
-                            Checkbox(selected[i],{ checked -> selected = selected.toMutableList().apply { set(i,checked) } },
-                                Modifier.width(34.dp))
-                        }
+        if (changedDate && draft != null) {
+            Hint("Dein Entwurf bleibt erhalten. Bisher gültig ab dem gewählten Datum sind ${initial.weekly} Stunden pro Woche.")
+            TextButton({ draft = null; changedDate = false; approve = false }) { Text("Gespeichertes Modell laden") }
+        }
+        if (!form.custom) {
+            Field("Wochenstunden",form.weekly) { draft = form.copy(weekly = it) }
+            Hint("Zum Beispiel 37,5 oder 37:30. Wähle die regulären Arbeitstage.")
+            FlowRow(Modifier.fillMaxWidth(),horizontalArrangement = Arrangement.SpaceEvenly) {
+                weekdays.forEachIndexed { i,label ->
+                    val checked = form.selected[i]
+                    val weekday = DayOfWeek.of(i+1).getDisplayName(java.time.format.TextStyle.FULL,java.util.Locale.GERMAN)
+                    Column(Modifier.widthIn(min = 48.dp).heightIn(min = 64.dp)
+                        .toggleable(checked, role = Role.Checkbox) { value ->
+                            draft = form.copy(selected = form.selected.mapIndexed { j,old -> if (i == j) value else old })
+                        }.semantics { contentDescription = weekday }.padding(4.dp),
+                        horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally) {
+                        Text(label,Modifier.clearAndSetSemantics { })
+                        Checkbox(checked,null)
                     }
                 }
             }
-            Toggle("Pro Wochentag einzeln festlegen",custom) { checked ->
-                if (checked) runCatching { plan() }.getOrNull()?.let { values = it.map(::duration) }
-                else runCatching { plan() }.getOrNull()?.let {
-                    selected = it.map { s -> s > 0 }
-                    weekly = duration(it.sum())
-                }
-                custom = checked
-            }
-            if (custom) weekdays.forEachIndexed { i,k ->
-                Field("$k · Stunden",values[i]) { v -> values = values.toMutableList().apply { set(i,v) } }
-            }
-            Choice("Berechnung",mode,workModels) { mode = it }
-            if (mode == workModels[2]) Field("Feste Monatsstunden",fixed) { fixed = it }
-            Choice("Bundesland",state,states) { state = it }
-            val preview = runCatching { plan() }.getOrNull()
-            if (preview != null) {
-                PairLine("Wochensoll",duration(preview.sum()))
-                if (!custom) PairLine("Je Arbeitstag",duration(preview.max()))
-                PairLine("Monatsmittel",duration(preview.sum()*52/12))
-            }
-            val historic = date < LocalDate.now() || record?.date() == date
-            if (historic) Toggle("Änderung ab ${date.format(germanDate)} bestätigen",approve) { approve = it }
-            Hint("Änderungen wirken bis zum nächsten Modell. Vergangene Tage davor bleiben unverändert.")
-            Action("Arbeitszeitmodell speichern") {
-                writer.save {
-                    val schedule = plan()
-                    require(schedule.sum() > 0) { "Mindestens einen Arbeitstag wählen." }
-                    require(!historic || approve) { "Bitte Änderung bestätigen." }
-                    val monthly = if (mode == workModels[2]) readHours(fixed) else model.fixed
-                    val obj = JSONObject().put("mode",mode).put("state",state).put("fixed",monthly).put("date",date.toString())
-                    weekdays.forEachIndexed { i,k -> obj.put(k,schedule[i]) }
-                    put("MODEL",date.ms(),obj,record?.takeIf { it.date() == date }?.id ?: "model-$date",
-                        if (historic) "Korrektur" else "Manuell")
-                }
+        }
+        Toggle("Pro Wochentag einzeln festlegen",form.custom) { enabled ->
+            draft = runCatching { form.individual(enabled) }.getOrElse { form.copy(custom = enabled) }
+        }
+        if (form.custom) weekdays.forEachIndexed { i,k ->
+            Field("$k · Stunden",form.values[i]) { v ->
+                draft = form.copy(values = form.values.mapIndexed { j,old -> if (i == j) v else old })
             }
         }
+        Choice("Berechnung",form.mode,workModels) { draft = form.copy(mode = it) }
+        if (form.mode == workModels[2]) Field("Feste Monatsstunden",form.fixed) { draft = form.copy(fixed = it) }
+        Choice("Bundesland",form.state,states) { draft = form.copy(state = it) }
+        val preview = runCatching { form.model() }
+        preview.onSuccess { model ->
+            PairLine("Wochensoll",editableHours(model.schedule.sum()))
+            if (!form.custom) PairLine("Je Arbeitstag",editableHours(model.schedule.max()))
+            PairLine("Monatsmittel",duration(model.schedule.sum()*52/12))
+        }.onFailure { Text(it.message ?: "Bitte Eingaben prüfen.",color = MaterialTheme.colorScheme.error) }
+        val historic = date < LocalDate.now() || record?.date() == date
+        if (historic) Toggle("Änderung ab ${date.format(germanDate)} bestätigen",approve) { approve = it }
+        Hint("Änderungen wirken bis zum nächsten Modell. Vergangene Tage davor bleiben unverändert.")
+        Button(enabled = preview.isSuccess && !writer.saving, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), onClick = {
+            val effective = date
+            val confirmed = approve
+            writer.save(after = {
+                if (form == draft && date == effective) { draft = null; changedDate = false }
+                approve = false
+            }) {
+                val model = form.model()
+                require(!historic || confirmed) { "Bitte Änderung bestätigen." }
+                val obj = JSONObject().put("mode",model.mode).put("state",model.state).put("fixed",model.fixed)
+                    .put("custom",form.custom).put("date",effective.toString())
+                weekdays.forEachIndexed { i,k -> obj.put(k,model.schedule[i]) }
+                put("MODEL",effective.ms(),obj,record?.takeIf { it.date() == effective }?.id ?: "model-$effective",
+                    if (historic) "Korrektur" else "Manuell")
+            }
+        }) { Text("Arbeitszeitmodell speichern") }
     }
     Panel("Verlauf") {
         Hint("Standard · SH · Montag bis Freitag je 8 Stunden")
@@ -206,14 +257,15 @@ fun ProfilePage(rows: List<Entry>,go: (String) -> Unit) {
 @Composable
 fun AccountPage(rows: List<Entry>, date: LocalDate) {
     val writer = rememberWriter()
-    var start by remember(rows) { mutableStateOf(accountStart(rows,LocalDate.now())) }
-    var selected by remember { mutableStateOf(date) }
-    var type by remember { mutableStateOf("Übertrag") }
+    var startDraft by rememberSaveable { mutableStateOf<LocalDate?>(null) }
+    val start = startDraft ?: accountStart(rows,LocalDate.now())
+    var selected by rememberSaveable { mutableStateOf(date) }
+    var type by rememberSaveable { mutableStateOf("Übertrag") }
     var amount by rememberSaveable { mutableStateOf("") }
-    var negative by remember { mutableStateOf(false) }
+    var negative by rememberSaveable { mutableStateOf(false) }
     var reason by rememberSaveable { mutableStateOf("") }
     Panel("Fortlaufendes Zeitkonto") {
-        DateField("Kontobeginn",start) { start = it }
+        DateField("Kontobeginn",start) { startDraft = it }
         Hint("Ohne Festlegung gilt die erste Buchung. Ab Beginn zählen auch Tage ohne erfasste Arbeit. Frühere Einträge bleiben im Journal.")
         Action("Kontobeginn festlegen") {
             writer.save { put("ACCOUNT",start.ms(),JSONObject().put("date",start.toString()),"account") }
@@ -225,9 +277,12 @@ fun AccountPage(rows: List<Entry>, date: LocalDate) {
         Field("Stunden (z. B. 4:30)",amount) { amount = it }
         if (type != "Auszahlung") Toggle("Vom Konto abziehen",negative) { negative = it }
         Field("Begründung",reason) { reason = it }
+        val sign = if (type == "Auszahlung" || negative) -1 else 1
+        val deltaPreview = runCatching { readHours(amount,9999) * sign }.getOrNull()
+        if (deltaPreview != null) PairLine("Kontobewegung",(if (deltaPreview > 0) "+" else "") + editableHours(deltaPreview))
         Action("Buchen") {
             writer.save(after = { amount = ""; reason = "" }) {
-                val delta = readHours(amount,9999) * (if (type == "Auszahlung" || negative) -1 else 1)
+                val delta = readHours(amount,9999) * sign
                 require(delta != 0L && reason.isNotBlank()) { "Stunden und Begründung angeben." }
                 put("ADJUST",selected.ms(),JSONObject().put("seconds",delta).put("type",type)
                     .put("date",selected.toString()),reason=reason)
@@ -291,7 +346,17 @@ fun Diagnostics(rows: List<Entry>, go: (String) -> Unit) {
         val notifications = ctx.getSystemService(NotificationManager::class.java)?.areNotificationsEnabled() == true
         val battery = ctx.getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(ctx.packageName) == true
         Panel("2  ·  Systemzugriff") {
-            PairLine("Benachrichtigungen",if (notifications) "Erlaubt" else "Gesperrt")
+            PairLine("Benachrichtigungen der App",if (notifications) "Erlaubt" else "Gesperrt")
+            for ((id, title) in workLogChannels) {
+                val importance = ctx.getSystemService(NotificationManager::class.java)?.getNotificationChannel(id)?.importance
+                PairLine(title, when {
+                    !notifications -> "App gesperrt"
+                    importance == null -> "Noch nicht eingerichtet"
+                    channelAllowed(importance) -> "Erlaubt"
+                    else -> "Kanal gesperrt"
+                })
+                TextButton(onClick = { ctx.openNotificationChannel(id) }) { Text("Kanal „$title“ öffnen") }
+            }
             PairLine("Gerätestandort",if (ctx.locationOn()) "Ein" else "Aus")
             PairLine("Präziser Standort",if (ctx.canLocate(false)) "Erlaubt" else "Fehlt")
             PairLine("Im Hintergrund",if (ctx.canLocate(true)) "Erlaubt" else "Fehlt")

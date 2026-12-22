@@ -32,6 +32,9 @@ internal fun signerFingerprint(): String =
     MessageDigest.getInstance("SHA-256").digest(reportSigner().public.encoded).asHex()
 
 internal fun Report.writeArchive(dest: OutputStream, folder: File, signer: KeyPair = reportSigner()) {
+    val hashes = this.files.fileIds()
+    // Fail before even a ZIP header reaches the stream. Verify again during copying.
+    for (hash in hashes) check(File(folder, hash).inputStream().use { it.reportDigest() } == hash)
     // The digest covers each uncompressed file. The signed manifest also binds the public key.
     val files = JSONObject()
     val zip = ZipOutputStream(dest)
@@ -47,7 +50,7 @@ internal fun Report.writeArchive(dest: OutputStream, folder: File, signer: KeyPa
     item("worklog.json") { it.write(json().toString().toByteArray()) }
     item("zeiten.csv") { writeCsv(it) }
     item("nachweis.pdf") { writePdf(it) }
-    for (hash in this.files.fileIds()) {
+    for (hash in hashes) {
         item("attachments/$hash", hash) { out -> File(folder, hash).inputStream().use { it.copyTo(out) } }
     }
     item("public.der") { it.write(signer.public.encoded) }
@@ -86,7 +89,7 @@ private suspend fun Report.saveSettlement(context: Context, uri: Uri) {
         else check(temporary.renameTo(target))
         val data = JSONObject().put("name", options.filename).put("mime", "application/pdf")
             .put("sha256", hash).put("link", "private-settlement")
-            .put("from", options.from.toString()).put("to", options.to.toString())
+            .put("from", options.from.toString()).put("to", options.to.toString()).put("date", options.to.toString())
             .put("report", options.kind.title).put("head", all.lastOrNull()?.hash.orEmpty())
         ledger(context).put("FILE", options.to.ms(), data, source = "Abschluss")
         copyVersion(context, target, uri)
@@ -99,12 +102,22 @@ internal suspend fun writeReport(context: Context, options: ReportOptions, uri: 
     require(uri.scheme == "content")
     val report = Report(ledger(context).rows(), options)
     if (options.kind.settlement) return@withContext report.saveSettlement(context, uri)
+    if (options.kind == ReportKind.ARCHIVE) {
+        check(report.files.map { it.id }.toSet() == options.selected)
+        val temp = File.createTempFile("archive-", ".part", context.cacheDir)
+        try {
+            temp.outputStream().buffered().use { report.writeArchive(it, attachments(context)) }
+            copyVersion(context, temp, uri)
+        } finally {
+            temp.delete()
+        }
+        return@withContext
+    }
     checkNotNull(context.contentResolver.openOutputStream(uri, "wt")).buffered().use { out ->
         when (options.kind) {
             ReportKind.CSV -> report.writeCsv(out)
             ReportKind.EXCEL -> report.writeExcel(out)
             ReportKind.JSON -> out.write(report.json().toString().toByteArray())
-            ReportKind.ARCHIVE -> report.writeArchive(out, attachments(context))
             else -> report.writePdf(out)
         }
     }

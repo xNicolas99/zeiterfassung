@@ -15,7 +15,7 @@ Lege unter **Optionen → Wochenstunden** zuerst Arbeitswoche, Feiertagsregion u
 - **Schon eingestempelt** – Unter **Heute → Arbeitsbeginn ändern** den Beginn des laufenden Abschnitts korrigieren. Ein Änderungsgrund ist optional. Frühere Abschnitte und erfasste Pausen bleiben erhalten. Die neue Zeit darf weder in der Zukunft noch vor dem letzten Feierabend oder ab der ersten Pause liegen.
 - **Schon ausgestempelt** – In der **Zeitachse** den passenden Tag und beim Arbeitsbeginn **Korrigieren** wählen. Einen ganz fehlenden abgeschlossenen Abschnitt über **Zeit nachtragen → Arbeitsabschnitt** mit Beginn und Ende erfassen.
 
-Für den angezeigten Kontostand zählt schon das ganze Tagessoll. Daher kann die Anzeige morgens negativ sein. Ein voller angerechneter Feiertag erfüllt das Soll, ohne die geleistete Arbeit zu erhöhen. Der Wochen- und Monatsfortschritt berücksichtigt auch Gutschriften. Ein historischer Anfangssaldo gehört unter **Optionen → Zeitkonto & Überträge** als Übertrag zum Kontobeginn. Freizeitausgleich ohne Zeitgutschrift im Kalender verringert den Saldo um das jeweilige Soll.
+Für den angezeigten Kontostand zählt schon das ganze Tagessoll. Daher kann die Anzeige morgens negativ sein. Ein voller angerechneter Feiertag erfüllt das Soll, ohne die geleistete Arbeit zu erhöhen. Der Wochen- und Monatsfortschritt berücksichtigt auch Gutschriften. Ein historischer Anfangssaldo gehört unter **Optionen → Zeitkonto & Überträge** als Übertrag zum Kontobeginn. Freizeitausgleich ohne Zeitgutschrift im Kalender verringert den Saldo um das nach geleisteter Arbeit noch offene Soll.
 
 ## Vom Startbildschirm aus buchen
 
@@ -32,7 +32,7 @@ Halte eine freie Stelle auf dem Android-Startbildschirm gedrückt. Wähle **Widg
 
 | Erinnerung | Auslöser |
 |---|---|
-| Beginn vergessen | Zwischen eingestelltem Beginn und Ende, wenn Soll offen ist und noch kein Abschnitt begonnen hat |
+| Beginn vergessen | Zwischen eingestelltem Beginn und Ende, wenn Soll offen ist und noch kein Abschnitt begonnen hat. Ausgenommen sind ausdrücklich arbeitsfreie Tage und Freizeitausgleich |
 | Feierabend vergessen | Ab der eingestellten Endstunde bei offenem Abschnitt |
 | Lange Pause | Ab einer Stunde Pause, einmal pro Pause |
 | Tätigkeitsdokumentation | Pro neu erreichter voller Nettoarbeitsstunde des Tages, solange gearbeitet wird |

@@ -13,6 +13,7 @@ import android.content.pm.PackageManager
 import android.location.Location
 import android.location.LocationManager
 import android.os.Build
+import android.provider.Settings
 import android.util.AtomicFile
 import androidx.work.*
 import com.google.android.gms.common.api.ApiException
@@ -64,10 +65,18 @@ private fun diagnoseFenceFailure(ctx: Context, phase: DiagnosticEvent, status: I
 private val geoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 private val eventLock = Mutex()
 private val registrationLock = Mutex()
-private const val CHANNEL = "workplace"
+internal const val CHANNEL = "workplace"
+internal const val SNOOZED_FENCE = "snoozedFence"
+private const val POSTED_FENCE = "postedFence"
+private const val INTERRUPTED = "geoInterruptedAt"
 private const val TRACK = "private-track"
 private const val NOTICE = 45021
 private const val ACTION = "io.github.xnicolas99.zeiterfassung.GEOFENCE"
+
+internal fun interruptDetection(ctx: Context) {
+    prefs(ctx).edit().putLong(INTERRUPTED, System.currentTimeMillis()).apply()
+    clearFenceAlerts(ctx)
+}
 
 private fun Location.fix() = PointFix(latitude, longitude, time, accuracy.takeIf { hasAccuracy() }?.toDouble())
 
@@ -154,6 +163,7 @@ class RegisterPlacesWorker(context: Context, params: WorkerParameters) : Corouti
                 return@withLock Result.success()
             }
             ctx.locationBlocker(true)?.let { blocker ->
+                interruptDetection(ctx)
                 diagnose(ctx, blocker)
                 report(if (blocker == DiagnosticEvent.GEO_PROVIDER_OFF) "Gerätestandort deaktiviert"
                     else "Genauer Standort im Hintergrund fehlt")
@@ -178,6 +188,7 @@ class RegisterPlacesWorker(context: Context, params: WorkerParameters) : Corouti
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            interruptDetection(ctx)
             diagnoseFenceFailure(ctx, DiagnosticEvent.GEO_REGISTRATION_FAILED, (e as? ApiException)?.statusCode)
             report("Registrierung fehlgeschlagen. Berechtigungen und Google Play-Dienste prüfen.")
             if (runAttemptCount < 3) Result.retry() else Result.failure()
@@ -207,6 +218,7 @@ class FenceReceiver : BroadcastReceiver() {
         if (intent.action != ACTION || !prefs(context).getBoolean("geofencing", false)) return
         val report = GeofencingEvent.fromIntent(intent) ?: return diagnose(context, DiagnosticEvent.GEO_EVENT_IGNORED)
         if (report.hasError()) {
+            interruptDetection(context)
             diagnoseFenceFailure(context, DiagnosticEvent.GEO_EVENT_FAILED, report.errorCode)
             prefs(context).edit().putString("geoHealth", "Standortdienst unterbrochen (${report.errorCode})")
                 .putLong("geoCheck", received).apply()
@@ -226,18 +238,26 @@ class FenceReceiver : BroadcastReceiver() {
                 val log = ledger(context)
                 val rows = log.rows()
                 val active = rows.active()
-                val places = workplaces(rows).filter { it.enabled && it.id in targets }
+                val allPlaces = workplaces(rows)
+                val places = allPlaces.filter { it.enabled && it.id in targets }
+                val shift = if (status(rows) == "OFF") null else rows.clocks().lastOrNull { it.kind == "START" }
+                val boot = Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, -1)
+                val recorded = mutableSetOf<String>()
                 if (places.isEmpty()) diagnose(context, DiagnosticEvent.GEO_EVENT_IGNORED)
                 for (p in places) {
                     if (!prefs(context).getBoolean("geofencing", false)) break
                     if (!context.canLocate(true)) {
+                        interruptDetection(context)
                         diagnose(context, if (context.canLocate(false)) DiagnosticEvent.GEO_BACKGROUND_MISSING
                             else DiagnosticEvent.GEO_FINE_MISSING)
                         break
                     }
                     val last = active.lastOrNull { it.kind == "GEO" && it.source == "Geofence" && it.str("placeId") == p.id }
                     val recent = last?.at ?: 0L
-                    if (!acceptFence(last?.str("event"), recent, transition, at)) {
+                    val interrupted = last != null && (last.boot != boot ||
+                        recent < prefs(context).getLong(INTERRUPTED, 0L) ||
+                        active.any { it.kind == "PLACE" && it.id == p.id && it.seq > last.seq })
+                    if (!acceptFence(last?.str("event"), recent, transition, at, interrupted)) {
                         diagnose(context, if (at < recent) DiagnosticEvent.GEO_EVENT_LATE else DiagnosticEvent.GEO_EVENT_IGNORED)
                         if (at < recent) {
                             prefs(context).edit().putString("geoHealth", "Verspätete Messung verworfen. Zeitachse prüfen.")
@@ -245,20 +265,28 @@ class FenceReceiver : BroadcastReceiver() {
                         }
                         continue
                     }
-                    val uncertain = uncertainFence(p, fix, received, recent) ||
+                    val gap = fenceGap(last, transition, at, interrupted)
+                    val uncertain = gap || uncertainFence(p, fix, received, recent) ||
+                        (transition == "EXIT" && (last?.flag("uncertain") == true || !matchesShift(shift, p, allPlaces))) ||
                         (fix != null && if (transition == "ENTER") p.distance(fix) > p.radius else p.distance(fix) < p.radius)
                     val data = JSONObject().put("placeId", p.id).put("place", p.name).put("company", p.company)
                         .put("event", transition).put("received", received).put("estimated", true)
-                        .put("uncertain", uncertain)
+                        .put("uncertain", uncertain).put("gapBefore", gap)
                     if (fix != null && fix.valid()) {
                         data.put("lat", fix.lat).put("lon", fix.lon).put("measured", fix.time)
                         fix.accuracy?.takeIf { it.isFinite() }?.let { data.put("accuracy", it) }
                     }
                     val geo = log.put("GEO", at, data, source = "Geofence")
+                    recorded.add(geo.id)
                     diagnose(context, if (uncertain) DiagnosticEvent.GEO_EVENT_UNCERTAIN else DiagnosticEvent.GEO_EVENT_OK)
-                    // Even an uncertain transition supersedes the last actionable notification.
-                    clearFenceAlerts(context)
-                    if (!uncertain) askToClock(context, geo, rows)
+                }
+                if (recorded.isNotEmpty()) {
+                    val updated = log.rows()
+                    reconcileFenceAlerts(context, updated)
+                    val proposal = pendingFence(context, updated)
+                    if (proposal != null && proposal.id in recorded && !proposal.flag("uncertain")) {
+                        askToClock(context, proposal, updated)
+                    } else diagnose(context, DiagnosticEvent.GEO_NOTICE_SKIPPED)
                 }
             }
         }
@@ -268,25 +296,32 @@ class FenceReceiver : BroadcastReceiver() {
 private fun Entry.starting() = str("event") == "ENTER"
 
 internal fun clearFenceAlerts(ctx: Context) {
+    prefs(ctx).edit().remove(POSTED_FENCE).remove(SNOOZED_FENCE).apply()
     ctx.getSystemService(NotificationManager::class.java)?.cancel(NOTICE)
     WorkManager.getInstance(ctx).cancelUniqueWork("fence-snooze")
 }
 
-internal fun pendingFence(ctx: Context, rows: List<Entry>): Entry? {
-    if (!prefs(ctx).getBoolean("geofencing", false)) return null
-    val geo = rows.lastOrNull { it.kind == "GEO" && it.source == "Geofence" } ?: return null
-    if (geo.deleted || System.currentTimeMillis() - geo.at !in 0L..43_200_000L) return null
-    if (prefs(ctx).getString("skipFence", "") == geo.id || rows.any {
-            it.seq > geo.seq && it.kind in setOf("START", "END")
-        }) return null
-    return geo.takeIf { it.starting() == (status(rows) == "OFF") }
+internal fun currentFence(ctx: Context, rows: List<Entry>): FenceDecision {
+    val settings = prefs(ctx)
+    if (!settings.getBoolean("geofencing", false)) return FenceDecision()
+    return fenceDecision(rows, System.currentTimeMillis(), settings.getString("skipFence", "").orEmpty(),
+        settings.getLong(INTERRUPTED, 0L))
+}
+
+internal fun pendingFence(ctx: Context, rows: List<Entry>) = currentFence(ctx, rows).proposal
+
+internal fun reconcileFenceAlerts(ctx: Context, rows: List<Entry>) {
+    val settings = prefs(ctx)
+    val id = settings.getString(POSTED_FENCE, null) ?: settings.getString(SNOOZED_FENCE, null) ?: return
+    // A previous emission from Room may still be in flight while an alert is being posted.
+    if (rows.any { it.id == id } && pendingFence(ctx, rows)?.id != id) clearFenceAlerts(ctx)
 }
 
 private fun askToClock(ctx: Context, geo: Entry, rows: List<Entry>) {
     val start = geo.starting()
     val settings = prefs(ctx)
     if (!settings.getBoolean(if (start) "locEnter" else "locExit", true) ||
-        !settings.getBoolean("geofencing", false) || start != (status(rows) == "OFF")) {
+        pendingFence(ctx, rows)?.id != geo.id) {
         return diagnose(ctx, DiagnosticEvent.GEO_NOTICE_SKIPPED)
     }
     val manager = ctx.getSystemService(NotificationManager::class.java)
@@ -295,7 +330,7 @@ private fun askToClock(ctx: Context, geo: Entry, rows: List<Entry>) {
         return diagnose(ctx, DiagnosticEvent.GEO_NOTIFY_BLOCKED)
     }
     manager.createNotificationChannel(NotificationChannel(CHANNEL, "Ankunft und Abfahrt", NotificationManager.IMPORTANCE_DEFAULT))
-    if (manager.getNotificationChannel(CHANNEL)?.importance == NotificationManager.IMPORTANCE_NONE) {
+    if (!channelAllowed(manager.getNotificationChannel(CHANNEL)?.importance)) {
         return diagnose(ctx, DiagnosticEvent.GEO_NOTIFY_BLOCKED)
     }
     val open = PendingIntent.getActivity(ctx, 451,
@@ -310,26 +345,37 @@ private fun askToClock(ctx: Context, geo: Entry, rows: List<Entry>) {
         "Du bist gegen $hhmm Uhr an deinem Arbeitsort angekommen. Möchtest du deine Arbeitszeit starten?"
     else "Du hast deinen Arbeitsort verlassen. Möchtest du deine Arbeitszeit beenden?"
     val locked = settings.getBoolean("lock", false)
-    val text = if (locked) "WorkLog zum Prüfen öffnen" else message
+    val text = when {
+        locked -> "WorkLog zum Prüfen öffnen"
+        geo.flag("uncertain") -> "Unsichere Messung. Bitte Ort und Uhrzeit in WorkLog prüfen."
+        else -> message
+    }
     val builder = Notification.Builder(ctx, CHANNEL)
         .setContentTitle(if (locked) "WorkLog" else geo.str("place"))
         .setContentText(text).setStyle(Notification.BigTextStyle().bigText(text))
         .setVisibility(Notification.VISIBILITY_SECRET)
         .setSmallIcon(android.R.drawable.ic_menu_mylocation).setContentIntent(open)
-        .setDeleteIntent(act("ignore")).setAutoCancel(true).setTimeoutAfter(43_200_000L)
-    if (!locked) {
+        .setDeleteIntent(act("ignore")).setAutoCancel(true)
+        .setTimeoutAfter((geo.at + FENCE_TTL - System.currentTimeMillis()).coerceAtLeast(1L))
+    if (allowFenceActions(geo, locked)) {
         builder.addAction(Notification.Action.Builder(null, "$hhmm bestätigen", act("detected")).build())
         builder.addAction(Notification.Action.Builder(null, if (start) "Jetzt starten" else "Jetzt beenden", act("now")).build())
-        builder.addAction(Notification.Action.Builder(null, "Weitere Optionen", open).build())
     }
+    if (!locked) builder.addAction(Notification.Action.Builder(null, "Weitere Optionen", open).build())
     manager.notify(NOTICE, builder.build())
+    settings.edit().putString(POSTED_FENCE, geo.id).apply()
     diagnose(ctx, DiagnosticEvent.GEO_NOTICE_POSTED)
 }
 
 internal fun dismissFence(ctx: Context, id: String, later: Boolean = false) {
+    val settings = prefs(ctx)
+    val posted = settings.getString(POSTED_FENCE, null)
+    if (posted != null && posted != id) return
+    settings.edit().remove(POSTED_FENCE).remove(SNOOZED_FENCE).apply()
     ctx.getSystemService(NotificationManager::class.java)?.cancel(NOTICE)
     val wm = WorkManager.getInstance(ctx)
     if (later) {
+        settings.edit().putString(SNOOZED_FENCE, id).apply()
         wm.enqueueUniqueWork("fence-snooze", ExistingWorkPolicy.REPLACE,
             OneTimeWorkRequestBuilder<FenceReminderWorker>().setInitialDelay(15, TimeUnit.MINUTES)
                 .setInputData(workDataOf("id" to id)).build())
@@ -342,8 +388,12 @@ internal fun dismissFence(ctx: Context, id: String, later: Boolean = false) {
 
 class FenceReminderWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
+        val settings = prefs(applicationContext)
+        val id = inputData.getString("id") ?: return Result.success()
+        if (settings.getString(SNOOZED_FENCE, null) != id) return Result.success()
         val rows = ledger(applicationContext).rows()
-        pendingFence(applicationContext, rows)?.takeIf { it.id == inputData.getString("id") }?.let {
+        settings.edit().remove(SNOOZED_FENCE).apply()
+        pendingFence(applicationContext, rows)?.takeIf { it.id == id }?.let {
             askToClock(applicationContext, it, rows)
         }
         return Result.success()
@@ -352,10 +402,11 @@ class FenceReminderWorker(context: Context, params: WorkerParameters) : Coroutin
 
 internal suspend fun confirmFence(ctx: Context, geo: Entry, at: Long) {
     val log = ledger(ctx)
-    require(pendingFence(ctx, log.rows())?.id == geo.id) { "Hinweis ist nicht mehr aktuell." }
+    val decision = currentFence(ctx, log.rows())
+    require(decision.proposal?.id == geo.id) { decision.reason ?: "Hinweis ist nicht mehr aktuell." }
     require(at <= System.currentTimeMillis()) { "Zeitpunkt liegt in der Zukunft." }
     log.clock(if (geo.starting()) "START" else "END", at, "Standort bestätigt",
-        geo.str("place"), geo.str("company"))
+        geo.str("place"), geo.str("company"), placeId = geo.str("placeId"))
     dismissFence(ctx, geo.id)
 }
 
@@ -365,14 +416,21 @@ class FenceActionReceiver : BroadcastReceiver() {
         if (intent.action == "ignore") return dismissFence(context, id)
         if (prefs(context).getBoolean("lock", false)) return
         receiveAsync(context) {
-            val geo = pendingFence(context, ledger(context).rows())?.takeIf { it.id == id } ?: return@receiveAsync
+            val rows = ledger(context).rows()
+            val decision = currentFence(context, rows)
+            val geo = decision.proposal
+            if (geo == null || geo.id != id || !allowFenceActions(geo, prefs(context).getBoolean("lock", false))) {
+                reconcileFenceAlerts(context, rows)
+                context.tell(decision.reason ?: "Hinweis bitte unter Standorte prüfen.")
+                return@receiveAsync
+            }
             try {
                 when (intent.action) {
                     "detected" -> confirmFence(context, geo, geo.at)
                     "now" -> confirmFence(context, geo, System.currentTimeMillis())
                 }
             } catch (_: IllegalArgumentException) {
-                context.tell("Zeitkonflikt. Bitte die Zeitachse prüfen.")
+                context.tell("Zeitkonflikt. Bitte in WorkLog unter „Heute“ prüfen.")
             }
         }
     }

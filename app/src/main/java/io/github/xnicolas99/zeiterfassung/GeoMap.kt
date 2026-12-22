@@ -41,13 +41,17 @@ internal fun GeoMap(pins: List<Pin>, onPick: ((Double, Double) -> Unit)? = null)
     val mapView = remember {
         runCatching {
             MapLibre.getInstance(ctx)
-            MapView(ctx).apply {
+            object : MapView(ctx) {
+                override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+                    if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+                        parent?.requestDisallowInterceptTouchEvent(true)
+                    }
+                    return super.dispatchTouchEvent(event)
+                }
+            }.apply {
                 onCreate(null)
                 contentDescription = "Interaktive Arbeitsortkarte"
-                setOnTouchListener { view, event ->
-                    if (event.actionMasked == MotionEvent.ACTION_DOWN) view.parent?.requestDisallowInterceptTouchEvent(true)
-                    false
-                }
+                isFocusable = true
             }
         }.getOrNull()
     }
@@ -109,10 +113,22 @@ internal fun GeoMap(pins: List<Pin>, onPick: ((Double, Double) -> Unit)? = null)
             append(" · ")
             withLink(LinkAnnotation.Url("https://www.openstreetmap.org/copyright")) { append("© OpenStreetMap contributors") }
         }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
-        if (onPick != null) Text("Durch Tippen in die Karte übernimmst du die Koordinaten.")
+        if (onPick != null) {
+            MapCenterAction {
+                mapView.getMapAsync { map ->
+                    map.cameraPosition.target?.let { currentPick?.invoke(it.latitude, it.longitude) }
+                }
+            }
+        }
     } else {
         LaunchedEffect(Unit) { diagnose(ctx, DiagnosticEvent.GEO_MAP_FAILED) }
         Text("Kartenansicht auf diesem Gerät nicht verfügbar.")
     }
     Action("Karte schließen") { opened = false }
+}
+
+@Composable
+internal fun MapCenterAction(choose: () -> Unit) {
+    Text("Tippe auf einen Ort oder übernimm die Kartenmitte. Du kannst die Koordinaten auch direkt eingeben.")
+    Action("Kartenmitte als Arbeitsort übernehmen", choose)
 }

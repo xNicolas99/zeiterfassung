@@ -1,8 +1,12 @@
 package io.github.xnicolas99.zeiterfassung
 
 import android.content.Intent
-import android.os.SystemClock
-import android.provider.Settings
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextAlign
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
@@ -54,54 +58,116 @@ private val tabs = linkedMapOf("Heute" to Icons.Rounded.Schedule,"Kalender" to I
     "Zeitachse" to Icons.Rounded.Timeline,"Auswertungen" to Icons.Rounded.BarChart,
     "Einstellungen" to Icons.Rounded.Settings)
 
+private data class Route(
+    val page: String, val date: LocalDate = LocalDate.now(),
+    val period: String = when (page) {
+        "Auswertungen" -> "Woche"
+        "Urlaub" -> "Jahr"
+        "Zeitachse" -> "Tag"
+        else -> "Monat"
+    },
+    val scroll: Int = 0, val report: ReportKind = ReportKind.COMPACT
+) : java.io.Serializable
+
+@Composable
+private fun MainTabs(page: String, short: Boolean, select: (String) -> Unit) {
+    val font = LocalDensity.current.fontScale
+    Surface(color = MaterialTheme.colorScheme.surface) {
+        BoxWithConstraints(Modifier.fillMaxWidth().navigationBarsPadding()) {
+            val compact = maxWidth < 345.dp * font && !short
+            val groups = tabs.entries.chunked(if (compact) 3 else 5)
+            Column {
+                for (group in groups) {
+                    Row(Modifier.fillMaxWidth().selectableGroup()) {
+                        group.forEach { (name,icon) ->
+                            val current = page == name
+                            val title = when(name) {
+                                "Auswertungen" -> "Statistik"
+                                "Einstellungen" -> "Optionen"
+                                else -> name
+                            }
+                            Column(Modifier.weight(1f).selectable(current, role = Role.Tab, onClick = { select(name) })
+                                .heightIn(min = if (short) 48.dp else if (compact) 56.dp else 72.dp)
+                                .padding(vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center) {
+                                val color = if (current) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                Box(Modifier.background(if (current) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+                                    CircleShape).padding(horizontal = 14.dp, vertical = 3.dp)) {
+                                    Icon(icon, if (short) title else null, tint = color)
+                                }
+                                if (!short) Text(title, fontSize = 12.sp, color = color, textAlign = TextAlign.Center)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 fun WorkLogScreen(rows: List<Entry>, request: Intent?) {
     val context = LocalContext.current
     val options = prefs(context)
     var theme by remember { mutableStateOf(options.getString("theme","System") ?: "System") }
     val night = theme == "Dunkel" || (theme == "System" && isSystemInDarkTheme())
-    var page by rememberSaveable { mutableStateOf(request?.getStringExtra("page") ?: "Heute") }
-    var selected by rememberSaveable { mutableLongStateOf(LocalDate.now().toEpochDay()) }
-    var stack by rememberSaveable { mutableStateOf(listOf<String>()) }
-    val date = LocalDate.ofEpochDay(selected)
-    val choose: (LocalDate) -> Unit = { selected = it.toEpochDay() }
+    var route by rememberSaveable { mutableStateOf(Route("Heute")) }
+    var stack by rememberSaveable { mutableStateOf(listOf<Route>()) }
+    val page = route.page
+    val date = route.date
+    val scroll = key(page) { rememberScrollState(route.scroll) }
+    val guard = remember { NoteGuard() }
+    val choose: (LocalDate) -> Unit = { route = route.copy(date = it) }
+    val switch: (String) -> Unit = { route = route.copy(period = it) }
     val go: (String) -> Unit = { target ->
-        if (target != page) {
-            if (page == "Heute") choose(LocalDate.now())
-            stack = stack + page
-            page = target
+        if (target != page) guard.leave {
+            val anchor = if (page == "Heute") LocalDate.now() else route.date
+            stack = stack + route.copy(scroll = scroll.value)
+            route = if (target == "Export") Route(target,anchor,route.period,
+                report = if (page == "Urlaub") ReportKind.VACATION else ReportKind.COMPACT)
+            else Route(target,anchor)
         }
     }
     fun back() {
-        page = stack.lastOrNull() ?: "Heute"
-        stack = stack.dropLast(1)
+        guard.leave {
+            route = stack.lastOrNull() ?: Route("Heute")
+            stack = stack.dropLast(1)
+        }
     }
     BackHandler(page != "Heute") { back() }
     var lastIntent by rememberSaveable { mutableLongStateOf(0L) }
     LaunchedEffect(request) {
         if (request != null) {
             val at = request.getLongExtra("at",0L)
-            if (at != 0L && lastIntent != at) { choose(at.local().toLocalDate()); lastIntent = at }
-            request.getStringExtra("page")?.let { page = it; request.removeExtra("page") }
+            val target = request.getStringExtra("page")
+            val fresh = at != 0L && lastIntent != at
+            if (target != null || fresh) guard.leave {
+                val anchor = if (fresh) at.local().toLocalDate() else route.date
+                if (fresh) lastIntent = at
+                if (target != null) {
+                    stack = emptyList()
+                    route = Route(target,anchor)
+                    request.removeExtra("page")
+                } else choose(anchor)
+            }
         }
     }
+    val short = LocalConfiguration.current.screenHeightDp < 420
+    val keyboard = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     MaterialTheme(colorScheme = if (night) dark else light) {
         Scaffold(bottomBar = {
-            NavigationBar(containerColor = MaterialTheme.colorScheme.surface,tonalElevation = 0.dp) {
-                tabs.entries.forEach { (name,icon) ->
-                    NavigationBarItem(selected = page == name, onClick = {
-                        if (page == "Heute" || name == "Heute") choose(LocalDate.now())
-                        stack = emptyList()
-                        page = name
-                    }, icon = { Icon(icon,name) }, label = {
-                        Text(when(name) { "Auswertungen" -> "Statistik"; "Einstellungen" -> "Optionen"; else -> name },
-                            fontSize = 11.sp,maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    })
+            if (!keyboard) MainTabs(page,short) { name ->
+                if (page != name) guard.leave {
+                    val anchor = if (page == "Heute" || name == "Heute") LocalDate.now() else route.date
+                    stack = emptyList()
+                    route = Route(name,anchor)
                 }
             }
         }) { pad ->
             Box(Modifier.fillMaxSize().padding(pad).imePadding(),contentAlignment = Alignment.TopCenter) {
-                Column(Modifier.widthIn(max = 720.dp).fillMaxWidth()) {
+                val headerScrolls = short || keyboard
+                Column(Modifier.widthIn(max = 720.dp).fillMaxWidth()
+                    .then(if (headerScrolls) Modifier.verticalScroll(scroll) else Modifier)) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp,vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically) {
                         if (page !in tabs) IconButton(::back) { Icon(Icons.AutoMirrored.Rounded.ArrowBack,"Zurück") }
@@ -110,7 +176,7 @@ fun WorkLogScreen(rows: List<Entry>, request: Intent?) {
                                 Text(LocalDate.now().format(DateTimeFormatter.ofPattern("EEEE, d. MMMM",Locale.GERMANY)),
                                     style = MaterialTheme.typography.titleLarge,fontWeight = FontWeight.Bold)
                                 Hint("WorkLog  ·  Heute")
-                            } else Text(page,style = MaterialTheme.typography.headlineSmall,fontWeight = FontWeight.Bold)
+                            } else Text(page,style = if (short || LocalDensity.current.fontScale > 1.2f) MaterialTheme.typography.titleMedium else MaterialTheme.typography.headlineSmall,fontWeight = FontWeight.Bold)
                         }
                         if (page == "Heute") {
                             IconButton({ go("Eintrag") }) { Icon(Icons.Rounded.AddCircleOutline,"Zeit nachtragen") }
@@ -118,29 +184,29 @@ fun WorkLogScreen(rows: List<Entry>, request: Intent?) {
                         if (page != "Export") IconButton({ go("Export") }) { Icon(Icons.Rounded.IosShare,"Export") }
                     }
                     key(page) {
-                        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+                        Column(Modifier.fillMaxWidth().then(if (headerScrolls) Modifier else Modifier.verticalScroll(scroll))
                             .padding(start = 16.dp,end = 16.dp,top = 4.dp,bottom = 24.dp),
                             verticalArrangement = Arrangement.spacedBy(14.dp)) {
                             when (page) {
                                 "Heute" -> Today(rows,go)
-                                "Kalender" -> CalendarPage(rows,date,choose,go)
+                                "Kalender" -> CalendarPage(rows,date,choose,go,route.period,switch)
                                 "Zeitachse" -> TimelinePage(rows,date,choose,go)
                                 "Eintrag" -> ManualPage(rows,date,::back)
-                                "Auswertungen" -> AnalysisPage(rows,date,choose,go)
+                                "Auswertungen" -> AnalysisPage(rows,date,choose,go,route.period,switch)
                                 "Konto" -> AccountPage(rows,date)
                                 "Arbeitszeitmodell" -> ModelPage(rows)
                                 "Hinweise" -> LimitsPage(rows)
                                 "Profil" -> ProfilePage(rows,go)
                                 "Diagnose" -> Diagnostics(rows,go)
                                 "Diagnoseprotokoll" -> DiagnosticPage(go)
-                                "Urlaub" -> VacationPage(rows,date,go)
+                                "Urlaub" -> VacationPage(rows,date,choose) { go("Export") }
                                 "Standorte" -> LocationPage(rows)
                                 "Tätigkeiten" -> TasksPage(rows,date)
-                                "Notizen" -> NotesPage(rows,date)
+                                "Notizen" -> NotesPage(rows,date,guard)
                                 "Erinnerungen" -> ReminderPage()
                                 "Updates" -> UpdatePage()
                                 "Sicherung" -> BackupPage(rows)
-                                "Export" -> ExportPage(rows,date)
+                                "Export" -> ExportPage(rows,date,route.report,PeriodChoice.entries.first { it.title == route.period })
                                 else -> SettingsPage(rows,go,theme) {
                                     theme = it
                                     options.edit().putString("theme",it).apply()
@@ -160,12 +226,10 @@ private fun Today(rows: List<Entry>, go: (String) -> Unit) {
     val context = LocalContext.current
     val state = remember(rows) { status(rows) }
     val clock = remember(rows) { rows.clocks() }
-    val boot = remember { Settings.Global.getInt(context.contentResolver,Settings.Global.BOOT_COUNT,-1) }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(rows) {
         while (true) {
-            now = liveNow(if (state == "OFF") null else clock.lastOrNull(),
-                System.currentTimeMillis(),SystemClock.elapsedRealtime(),boot)
+            now = context.clockReading(if (state == "OFF") null else clock.lastOrNull()).timer
             delay(if (state == "OFF") 15_000 else 1000)
         }
     }
@@ -187,9 +251,19 @@ private fun Today(rows: List<Entry>, go: (String) -> Unit) {
     val shownStart = openStart?.at ?: daily.start
     var editingStart by rememberSaveable { mutableStateOf(false) }
     val place = start?.str("place").orEmpty().ifBlank { start?.str("mode").orEmpty().ifBlank { "Arbeitsort wählen" } }
+    var choice by rememberSaveable { mutableStateOf<Pair<String,ClockReading>?>(null) }
+    fun savePunch(kind: String, reading: ClockReading, timer: Boolean?) {
+        writer.save("") { clock(kind,reading = reading,useTimer = timer) }
+    }
     fun punch(kind: String) {
-        val at = System.currentTimeMillis()
-        writer.save("") { clock(kind,at) }
+        val reading = context.clockReading(if (state == "OFF") null else clock.lastOrNull())
+        if (reading.deviates) choice = kind to reading else savePunch(kind,reading,null)
+    }
+    choice?.let { (kind,reading) ->
+        ClockChoiceDialog(reading, { useTimer ->
+            choice = null
+            savePunch(kind,reading,useTimer)
+        }, { choice = null })
     }
     val accent = if (state == "BREAK") Color(0xFFFFCE83) else mint
     val progress by animateFloatAsState(if (daily.target == 0L) 0f else
@@ -230,7 +304,7 @@ private fun Today(rows: List<Entry>, go: (String) -> Unit) {
         }
         Row(Modifier.fillMaxWidth().padding(bottom = 16.dp),horizontalArrangement = Arrangement.SpaceEvenly) {
             listOf("Beginn" to (shownStart?.let { stamp(it).substring(11,16) } ?: "–:–"),
-                "Pause" to duration(daily.pause),"Zeitkonto" to (previous?.let { signed(it + daily.delta) } ?: "…"))
+                "Pause" to duration(daily.pause),"Zeitkonto" to (previous?.let { signed(currentBalance(accountStart(rows,today),daily,it)) } ?: "…"))
                 .forEach { (key,value) ->
                     Column(Modifier.weight(1f),horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(key,color = pale,fontSize = 12.sp)
@@ -238,20 +312,34 @@ private fun Today(rows: List<Entry>, go: (String) -> Unit) {
                     }
                 }
         }
-        Row(Modifier.fillMaxWidth(),horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Button({ punch(when(state) { "WORK" -> "PAUSE"; "BREAK" -> "RESUME"; else -> "START" }) },
-                Modifier.weight(1f).heightIn(min = 54.dp), enabled = !writer.saving,
-                colors = ButtonDefaults.buttonColors(containerColor = accent,contentColor = ink),
-                contentPadding = PaddingValues(8.dp)) {
-                Icon(if (state == "WORK") Icons.Rounded.Pause else Icons.Rounded.PlayArrow,null)
-                Text(when(state) { "WORK" -> "Pause beginnen"; "BREAK" -> "Pause beenden"; else -> "Arbeit beginnen" },
-                    fontWeight = FontWeight.Bold)
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val stackButtons = state != "OFF" && maxWidth < 290.dp * LocalDensity.current.fontScale
+            @Composable fun primary(modifier: Modifier) {
+                Button({ punch(when(state) { "WORK" -> "PAUSE"; "BREAK" -> "RESUME"; else -> "START" }) },
+                    modifier.heightIn(min = 54.dp),enabled = !writer.saving,
+                    colors = ButtonDefaults.buttonColors(containerColor = accent,contentColor = ink),
+                    contentPadding = PaddingValues(8.dp)) {
+                    Icon(if (state == "WORK") Icons.Rounded.Pause else Icons.Rounded.PlayArrow,null)
+                    Spacer(Modifier.width(4.dp))
+                    Text(when(state) { "WORK" -> "Pause beginnen"; "BREAK" -> "Pause beenden"; else -> "Arbeit beginnen" },
+                        fontWeight = FontWeight.Bold)
+                }
             }
-            if (state != "OFF") Button({ punch("END") },Modifier.weight(.85f).heightIn(min = 54.dp),
-                enabled = !writer.saving,contentPadding = PaddingValues(6.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Color.White.copy(.15f),contentColor = Color.White)) {
-                Icon(Icons.Rounded.Stop,null)
-                Text("Feierabend")
+            @Composable fun finish(modifier: Modifier) {
+                Button({ punch("END") },modifier.heightIn(min = 54.dp), enabled = !writer.saving,
+                    contentPadding = PaddingValues(6.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color.White.copy(.15f),contentColor = Color.White)) {
+                    Icon(Icons.Rounded.Stop,null)
+                    Spacer(Modifier.width(4.dp))
+                    Text("Feierabend")
+                }
+            }
+            if (stackButtons) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                primary(Modifier.fillMaxWidth())
+                finish(Modifier.fillMaxWidth())
+            } else Row(Modifier.fillMaxWidth(),horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                primary(Modifier.weight(1f))
+                if (state != "OFF") finish(Modifier.weight(.85f))
             }
         }
         TextButton(
@@ -300,4 +388,18 @@ fun Meter(label: String, data: List<Day>) {
     LinearProgressIndicator(progress = { if (total > 0) (done.toFloat()/total).coerceIn(0f,1f) else 0f },
         modifier = Modifier.fillMaxWidth().height(8.dp).clip(CircleShape),
         color = MaterialTheme.colorScheme.primary,trackColor = MaterialTheme.colorScheme.surfaceVariant)
+}
+
+internal fun currentBalance(start: LocalDate, today: Day, previous: Long) =
+    if (today.date < start) 0L else previous + today.delta
+
+@Composable
+internal fun ClockChoiceDialog(reading: ClockReading, choose: (Boolean) -> Unit, cancel: () -> Unit) {
+    AlertDialog(onDismissRequest = cancel, title = { Text("Uhrzeit prüfen") }, text = {
+        Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("Die Gerätezeit hat sich gegenüber dem laufenden Timer verschoben. Welche Zeit soll für diese Buchung gelten?")
+            Action("Timer · ${stamp(reading.timer)}") { choose(true) }
+            Action("Gerätezeit · ${stamp(reading.wall)}") { choose(false) }
+        }
+    },confirmButton = { TextButton(cancel) { Text("Abbrechen") } })
 }

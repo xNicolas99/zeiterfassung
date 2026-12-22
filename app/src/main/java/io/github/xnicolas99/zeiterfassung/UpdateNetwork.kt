@@ -103,7 +103,12 @@ private fun inspectRelease(p: SharedPreferences): VerifiedMetadata? {
             if (conn.responseCode == 304) return@request requireNotNull(prior)
             val index = conn.boundedJson(256 * 1024)
             val release = parseRelease(index)
-            val manifest = request(release.manifestUrl) { it.boundedJson(16384) }
+            val manifest = try {
+                request(release.manifestUrl) { it.boundedJson(16384) }
+            } catch (e: HttpProblem) {
+                if (e.status == 404 || e.status == 410) throw MissingManifest()
+                throw e
+            }
             val metadata = parseMetadata(release, manifest)
             val change = p.edit().putString(RELEASE, index.toString()).putString(METADATA, manifest.toString())
                 .putString(ETAG, conn.getHeaderField("ETag"))
@@ -208,6 +213,7 @@ internal fun downloadUpdate(context: Context, target: VerifiedMetadata, auto: Bo
 }
 
 private fun Throwable.forUser(download: Boolean) = when (this) {
+    is MissingManifest -> "Stabile Version gefunden, aber die Update-Datei update.json fehlt. Bitte später erneut prüfen."
     is WifiUnavailable -> "Für den Download ist WLAN erforderlich."
     is HttpProblem -> when (status) {
         403, 429 -> "GitHub hat den Zugriff begrenzt. Bitte später erneut versuchen."
@@ -230,7 +236,7 @@ class UpdateCheckWorker(context: Context, params: WorkerParameters) : CoroutineW
                 val target = inspectRelease(p)
                 val available = target != null && target.isNewer(BuildConfig.VERSION_CODE.toLong())
                 val status = when {
-                    target == null -> "Noch keine stabile Version mit Manifest veröffentlicht."
+                    target == null -> "Bei GitHub ist keine stabile Version verfügbar."
                     available -> "Eine neue Version ist verfügbar."
                     else -> "Keine neuere Version verfügbar."
                 }
@@ -242,7 +248,11 @@ class UpdateCheckWorker(context: Context, params: WorkerParameters) : CoroutineW
                         downloadUpdate(ctx, target, true)
                     }
                 }
-                diagnose(ctx, if (available) DiagnosticEvent.UPDATE_AVAILABLE else DiagnosticEvent.UPDATE_CURRENT)
+                diagnose(ctx, when {
+                    target == null -> DiagnosticEvent.UPDATE_NO_RELEASE
+                    available -> DiagnosticEvent.UPDATE_AVAILABLE
+                    else -> DiagnosticEvent.UPDATE_CURRENT
+                })
                 Result.success()
             } catch (e: CancellationException) {
                 throw e
@@ -250,7 +260,7 @@ class UpdateCheckWorker(context: Context, params: WorkerParameters) : CoroutineW
                 currentCoroutineContext().ensureActive()
                 p.edit().putString(CHECK_NOTICE, e.forUser(false)).apply()
                 if (backgroundCheck() && e is IOException && runAttemptCount < 3) return@withLock Result.retry()
-                diagnose(ctx, DiagnosticEvent.UPDATE_CHECK_FAILED)
+                diagnose(ctx, if (e is MissingManifest) DiagnosticEvent.UPDATE_NO_MANIFEST else DiagnosticEvent.UPDATE_CHECK_FAILED)
                 Result.success()
             }
         }

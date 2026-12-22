@@ -1,6 +1,5 @@
 package io.github.xnicolas99.zeiterfassung
 
-import android.os.SystemClock
 import android.provider.Settings
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
@@ -46,10 +45,11 @@ internal fun taskOptions(rows: List<Entry>, kind: String): List<TaskOption> {
 
 internal data class TaskPeriod(val task: Entry, val from: Long, val until: Long)
 
-internal fun taskPeriods(rows: List<Entry>, from: Long, until: Long, now: Long): List<TaskPeriod> =
+internal fun taskPeriods(rows: List<Entry>, from: Long, until: Long, now: Long,
+    timerNow: (Entry) -> Long = { now }): List<TaskPeriod> =
     rows.active().asSequence().filter { it.kind == "TASK" }.mapNotNull { event ->
         val a = maxOf(from, event.at)
-        val b = minOf(until, event.num("end").takeUnless { it == 0L } ?: now)
+        val b = minOf(until, event.num("end").takeUnless { it == 0L } ?: timerNow(event))
         if (a < b) TaskPeriod(event, a, b) else null
     }.sortedBy { it.from }.toList()
 
@@ -93,8 +93,22 @@ internal fun taskChange(
         }, reason = reason.trim(), expected = edited?.seq)
 }
 
-private fun Entry.taskName() = listOf(str("project"),str("category"),str("ticket"),str("text"),str("company"),str("client"))
+internal fun Entry.taskName() = listOf(str("project"),str("category"),str("ticket"),str("text"),str("company"),str("client"))
     .firstOrNull { it.isNotBlank() } ?: "Tätigkeit"
+
+internal fun Entry.taskOn(date: LocalDate, now: Long): Boolean =
+    kind == "TASK" && at < date.plusDays(1).ms() && (num("end").takeUnless { it == 0L } ?: now) > date.ms()
+
+internal fun stopTask(entry: Entry, reading: ClockReading, useTimer: Boolean?): Change {
+    require(entry.seq == reading.seq && entry.kind == "TASK" && entry.num("end") == 0L) {
+        "Der Timer wurde bereits geändert."
+    }
+    val end = reading.selected(useTimer)
+    require(end > entry.at) { "Gerätezeit prüfen oder die Endzeit nachtragen." }
+    val data = JSONObject(entry.payload).put("end",end)
+    if (reading.deviates) data.put("wallTime",reading.wall).put("timerTime",reading.timer)
+    return Change("TASK",entry.at,data,entry.id,"Live",reading.reason(useTimer),expected = entry.seq)
+}
 
 internal fun localTaskTime(time: LocalDateTime, original: Long?, zone: ZoneId = ZoneId.systemDefault()): Long {
     val prior = original?.let { Instant.ofEpochMilli(it).atZone(zone) }
@@ -109,25 +123,29 @@ private fun TaskTimer(entry: Entry, edit: () -> Unit) {
     val ctx = LocalContext.current
     val writer = rememberWriter()
     val boot = remember { Settings.Global.getInt(ctx.contentResolver, Settings.Global.BOOT_COUNT, -1) }
-    val now by produceState(System.currentTimeMillis(), entry.seq) {
+    var pending by rememberSaveable(entry.seq) { mutableStateOf<ClockReading?>(null) }
+    val current by produceState(ctx.clockReading(entry), entry.seq) {
         while (true) {
-            value = liveNow(entry, System.currentTimeMillis(), SystemClock.elapsedRealtime(), boot)
+            value = ctx.clockReading(entry)
             delay(1000)
         }
     }
+    fun stop(reading: ClockReading, useTimer: Boolean?) {
+        pending = null
+        writer.save("Timer beendet") { revise(listOf(stopTask(entry,reading,useTimer))) }
+    }
+    pending?.let { reading ->
+        ClockChoiceDialog(reading, { stop(reading,it) }, { pending = null })
+    }
     Panel(entry.taskName()) {
-        val elapsed = ((now-entry.at) / 1000).coerceAtLeast(0)
+        val elapsed = ((current.timer-entry.at) / 1000).coerceAtLeast(0)
         Text("${duration(elapsed)}:${(elapsed % 60).toString().padStart(2, '0')}", style = MaterialTheme.typography.headlineMedium)
         Hint("Timer seit ${stamp(entry.at)}")
-        if (entry.boot != boot || kotlin.math.abs(now - System.currentTimeMillis()) > 60_000)
+        if (entry.boot != boot || current.deviates)
             Hint("Neustart oder Uhrzeitänderung erkannt. Bitte Endzeit prüfen.")
         Button({
-            writer.save("Timer beendet") {
-                val end = System.currentTimeMillis()
-                require(end > entry.at) { "Gerätezeit prüfen oder die Endzeit nachtragen." }
-                val data = JSONObject(entry.payload).put("end", end)
-                revise(listOf(Change("TASK", entry.at, data, entry.id, "Live", expected = entry.seq)))
-            }
+            val reading = ctx.clockReading(entry)
+            if (reading.deviates) pending = reading else stop(reading,null)
         },enabled = !writer.saving, modifier = Modifier.fillMaxWidth()) { Text("Timer beenden") }
         TextButton(edit) { Text("Endzeit nachtragen oder stornieren") }
     }
@@ -365,7 +383,10 @@ private fun ManageOptions(rows: List<Entry>, kind: String, close: () -> Unit) {
 fun TaskStats(rows: List<Entry>, from: LocalDate, to: LocalDate) {
     val dimensions = mapOf("Projekt" to "project", "Kategorie" to "category", "Unternehmen" to "company", "Kunde" to "client")
     var label by rememberSaveable { mutableStateOf("Projekt") }
-    val periods = remember(rows,from,to) { taskPeriods(rows,from.ms(),to.plusDays(1).ms(),System.currentTimeMillis()) }
+    val ctx = LocalContext.current
+    val periods = remember(rows,from,to) {
+        taskPeriods(rows,from.ms(),to.plusDays(1).ms(),System.currentTimeMillis()) { ctx.clockReading(it).timer }
+    }
     Panel("Tätigkeitszeiten") {
         if (periods.isEmpty()) Hint("Keine Tätigkeiten im gewählten Zeitraum.")
         else {

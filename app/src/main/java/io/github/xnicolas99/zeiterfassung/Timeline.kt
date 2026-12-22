@@ -51,19 +51,16 @@ fun ManualPage(rows: List<Entry>, date: LocalDate, back: () -> Unit) {
             writer.save(after=back) {
                 val a = localTaskTime(from.atTime(start),null)
                 when (kind) {
-                    "Offener Beginn", "Arbeitsende" -> {
+                    "Arbeitsende" -> manualContinuation(a)
+                    "Offener Beginn" -> {
                         require(a <= System.currentTimeMillis()) { "Zeitpunkt liegt in der Zukunft." }
-                        put(if (kind == "Offener Beginn") "START" else "END",a,
+                        put("START",a,
                             JSONObject().put("place",place).put("company",company).put("mode",mode))
                     }
                     else -> {
                         val b = localTaskTime(until.atTime(end),null)
                         if (!pause) shift(a,b,place,company,mode)
-                        else {
-                            require(b > a && b <= System.currentTimeMillis()) { "Zeitraum prüfen." }
-                            val data = JSONObject().put("mode",kind)
-                            revise(listOf(Change("PAUSE",a,data),Change("RESUME",b,data)))
-                        }
+                        else manualContinuation(a,b,kind == "Arbeitsunterbrechung")
                     }
                 }
             }
@@ -80,7 +77,7 @@ private fun Entry.title() = when (kind) {
         else -> "Pausenbeginn"
     }
     "RESUME" -> if (str("mode") == "Update-Pause") "Update-Pause endet" else "Weiterarbeit"
-    "TASK" -> "Tätigkeit · " + str("project").ifBlank { str("category") }
+    "TASK" -> "Tätigkeit · " + taskName()
     "GEO" -> when (str("event")) { "ENTER" -> "Ankunft"; "EXIT" -> "Verlassen"; else -> "Aufenthalt" } + " · geschätzt"
     "TIME" -> "Systemzeit oder Zeitzone geändert"
     "ABSENCE", "ADJUST" -> str("type")
@@ -116,7 +113,10 @@ private fun Correction(rows: List<Entry>,event: Entry,close: () -> Unit) {
             val changed = localTaskTime(date.atTime(time),event.at)
             require(changed <= System.currentTimeMillis()) { "Zeitpunkt liegt in der Zukunft." }
             val obj = JSONObject(event.payload)
-            if (event.kind == "START") obj.put("place",place).put("company",company).put("mode",mode)
+            if (event.kind == "START") {
+                if (event.str("place") != place) obj.remove("placeId")
+                obj.put("place",place).put("company",company).put("mode",mode)
+            }
             revise(listOf(Change(event.kind,changed,obj,event.id,"Korrektur",reason,expected=event.seq)))
         }
     }
@@ -147,10 +147,18 @@ private fun Correction(rows: List<Entry>,event: Entry,close: () -> Unit) {
 fun TimelinePage(rows: List<Entry>, date: LocalDate, choose: (LocalDate) -> Unit, go: (String) -> Unit) {
     DateField("Zeitachse",date,choose)
     val visible = setOf("START","END","PAUSE","RESUME","NOTE","TASK","ABSENCE","GEO","TIME","FILE","ADJUST","LEAVE")
-    val events = remember(rows,date) { rows.active().filter {
-        it.kind in visible && !it.str("link").startsWith("private-") &&
-            (it.date() == date || (it.kind == "LEAVE" && it.covers(date)))
-    }.sortedBy { it.at } }
+    val events = remember(rows,date) {
+        val now = System.currentTimeMillis()
+        val others = rows.active().filter {
+            it.kind !in clockKinds && it.kind in visible && !it.str("link").startsWith("private-") &&
+                when (it.kind) {
+                    "TASK" -> it.taskOn(date, now)
+                    "LEAVE" -> it.covers(date)
+                    else -> it.date() == date
+                }
+        }
+        (rows.clocks().filter { it.date() == date } + others).sortedBy { it.at }
+    }
     var editing by remember(date) { mutableStateOf<String?>(null) }
     Panel("Tagesverlauf") {
         if (events.isEmpty()) Text("Für diesen Tag liegen keine Ereignisse vor.")
@@ -162,12 +170,19 @@ fun TimelinePage(rows: List<Entry>, date: LocalDate, choose: (LocalDate) -> Unit
                         if (event.kind == "GEO") MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.primary,CircleShape))
                     Column(Modifier.weight(1f)) {
                         Text(event.title(),fontWeight = FontWeight.Bold)
-                        val detail = listOf("mode","place","company","text","name")
+                        val detail = listOf("mode","place","company","text","name","ticket","client")
                             .filterNot { it == "mode" && event.str(it) == "Update-Pause" }
-                            .map { event.str(it) }.filter { it.isNotBlank() }
+                            .map { event.str(it) }.filter { it.isNotBlank() && (event.kind != "TASK" || it != event.taskName()) }
                         if (detail.isNotEmpty()) Text(detail.joinToString(" · "))
-                        if (event.kind == "TASK") Hint(if (event.num("end") == 0L) "Läuft" else "Bis ${stamp(event.num("end"))}")
+                        if (event.kind == "TASK") {
+                            val end = event.num("end")
+                            if (event.at < date.ms()) Hint("Fortsetzung vom ${stamp(event.at)}")
+                            if ((if (end == 0L) System.currentTimeMillis() else end) > date.plusDays(1).ms())
+                                Hint("Geht über Mitternacht hinaus")
+                            Hint(if (end == 0L) "Läuft" else "Bis ${stamp(end)}")
+                        }
                         Hint("${event.source} · ${event.zone}\nErfasst ${stamp(event.recorded)}")
+                        if (event.reason.isNotBlank()) Hint(event.reason)
                         if (event.kind in clockKinds) TextButton({ editing = if (editing == event.id) null else event.id }) {
                             Text(if (editing == event.id) "Schließen" else "Korrigieren")
                         }

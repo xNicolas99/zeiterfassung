@@ -23,12 +23,14 @@ internal data class ReminderCandidate(val type: Nudge, val text: String, val tok
 internal fun dueReminders(
     today: LocalDate, hour: Int, startHour: Int, endHour: Int,
     status: String, worked: Long, target: Long, credit: Long, hasStart: Boolean,
-    pauseMs: Long?, yesterdayOpen: Boolean, hasWarnings: Boolean, backupDue: Boolean
+    pauseMs: Long?, yesterdayOpen: Boolean, hasWarnings: Boolean, backupDue: Boolean,
+    dayType: String = "Arbeitstag"
 ): List<ReminderCandidate> = buildList {
     fun due(type: Nudge, message: String, token: String = today.toString(), at: Long? = null) {
         add(ReminderCandidate(type, message, token, at))
     }
-    if (status == "OFF" && !hasStart && target > credit && hour in startHour until endHour) {
+    val dayOff = dayType == "Arbeitsfrei" || dayType == "Freizeitausgleich"
+    if (!dayOff && status == "OFF" && !hasStart && target > credit && hour in startHour until endHour) {
         due(Nudge.START, "Hast du schon mit der Arbeit begonnen?")
     }
     if (status != "OFF") {

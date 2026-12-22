@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
@@ -38,7 +39,7 @@ fun BackupPage(rows: List<Entry>) {
     var days by remember { mutableStateOf(options.getInt("backupDays", 30).toString()) }
     var busy by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf(options.getString("backupResult", "").orEmpty()) }
-    var selected by remember { mutableStateOf<File?>(null) }
+    var selected by rememberSaveable { mutableStateOf<String?>(null) }
     var source by remember { mutableStateOf<(() -> InputStream)?>(null) }
     var preview by remember { mutableStateOf<BackupPreview?>(null) }
     var server by remember { mutableStateOf("") }
@@ -87,9 +88,11 @@ fun BackupPage(rows: List<Entry>) {
         if (uri?.scheme == "content") inspect { checkNotNull(context.contentResolver.openInputStream(uri)) }
     }
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
-        val file = selected
-        if (uri != null && file != null) {
-            runAction("Kopie konnte nicht geprüft werden. Die lokale Version bleibt erhalten.") {
+        val name = selected
+        selected = null
+        if (uri != null) {
+            runAction("Kopie konnte nicht geprüft werden. Bitte eine lokale Version erneut auswählen und unvollständige Kopien am Ziel löschen.") {
+                val file = withContext(Dispatchers.IO) { backupVersions(context).single { it.name == name } }
                 copyVersion(context, file, uri)
                 "Kopie gespeichert und geprüft"
             }
@@ -108,7 +111,7 @@ fun BackupPage(rows: List<Entry>) {
             onClick = {
                 runAction("Sicherung fehlgeschlagen. Speicher, Anhänge und Integrität prüfen.") {
                     val file = createVersion(context, pass.toCharArray())
-                    selected = file
+                    selected = file.name
                     save.launch(file.name)
                     "Lokale Version geprüft. Kopie außerhalb der App speichern."
                 }
@@ -121,9 +124,28 @@ fun BackupPage(rows: List<Entry>) {
         preview?.let { info ->
             Text("Stand vom ${stamp(info.created)} · ${info.records} Einträge · ${info.files} Anhänge")
             if (info.compatible) {
-                Text("Ergänzt das vorhandene Protokoll und übernimmt Darstellung sowie Erinnerungen.")
-                Action("Wiederherstellung bestätigen") {
-                    runAction("Wiederherstellung fehlgeschlagen. Speicherplatz und Datenstand prüfen.") {
+                Text("Ergänzt das vorhandene Protokoll und übernimmt gespeicherte Einstellungen.")
+                val hours = info.hours
+                if (hours == null) Text("Diese ältere Sicherung enthält keine Erinnerungszeiten. Die Zeiten auf diesem Gerät bleiben erhalten.")
+                else Text("Erinnerungen · Beginn ab ${hours.start} Uhr · Feierabend ab ${hours.end} Uhr")
+                if (info.repairs.isNotEmpty()) {
+                    Text("Defekte lokale Anhänge werden getrennt aufbewahrt und durch geprüfte Kopien ersetzt.")
+                    info.repairs.forEach { Text("${it.name} · SHA-256 ${it.hash}") }
+                }
+                val running = info.openShift != null || info.runningTasks > 0
+                if (running) {
+                    info.openShift?.let { Text("Offener Arbeitsabschnitt seit ${stamp(it)}") }
+                    if (info.runningTasks > 0) Text("Laufende Tätigkeiten · ${info.runningTasks}")
+                    Text("Übernommene Timer laufen anhand der Uhr dieses Geräts weiter. Prüfe Uhrzeit und Beginn vor der Bestätigung.")
+                }
+                val label = when {
+                    running && info.repairs.isNotEmpty() -> "Timer und Reparatur bestätigen und wiederherstellen"
+                    running -> "Timer bestätigen und wiederherstellen"
+                    info.repairs.isNotEmpty() -> "Anhänge reparieren und wiederherstellen"
+                    else -> "Wiederherstellung bestätigen"
+                }
+                Action(label) {
+                    runAction("Wiederherstellung nicht vollständig bestätigt. Datenstand, Einstellungen und Speicher prüfen.") {
                         inspectBackup(context, checkNotNull(source), pass.toCharArray(), info)
                         preview = null
                         pass = ""
@@ -207,7 +229,7 @@ fun BackupPage(rows: List<Entry>) {
         versions.take(count).forEach { file ->
             Text("${stamp(file.lastModified())} · ${file.length() / 1024 + 1} KB")
             Action("Kopie speichern") {
-                if (!busy) { selected = file; save.launch(file.name) }
+                if (!busy) { selected = file.name; save.launch(file.name) }
             }
             Action("Prüfen und wiederherstellen") {
                 if (pass.isEmpty()) context.tell("Sicherungspasswort eingeben")

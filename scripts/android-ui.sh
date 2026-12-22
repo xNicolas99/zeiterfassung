@@ -83,6 +83,10 @@ timeout 10m "$adb" -s "$serial" shell am instrument -w -r -e worklogUi yes \
 for test_name in weekAndModelAreReachableWithoutPermissions liveStartBreakResumeFinishAndReopen \
     workStartDialogCanBeCancelledWithoutWriting diagnosticsRequireOptInAndCanBeErased \
     optionsShowInstalledVersionAndManualCheck testAppShowsNewStableVersionWithoutOfferingInstallation \
+    payoutKeepsDirectionAcrossRecreation weekDraftSurvivesDateChangeAndRecreation annualReportAndBackKeepSelection \
+    vacationOpensMatchingYearAndReport draftSurvivesRecreationAndDiscardNeedsConfirmation \
+    cancellingPermissionKeepsCoordinatesAndShowsNextStepAboveAddress setupLinksEachNotificationChannelSeparately \
+    mapCenterSupportsKeyboardAndAccessibilityWithoutOpeningOnlineMap \
     manualStartCorrectionAndUpdateRemainOneAuditableShift recoverOnEmptyDatabaseAndRejectDivergence; do
     if ! grep -Fxq "INSTRUMENTATION_STATUS: test=$test_name" "$out/tests.txt"; then
         echo "Missing required Android test: $test_name" >&2

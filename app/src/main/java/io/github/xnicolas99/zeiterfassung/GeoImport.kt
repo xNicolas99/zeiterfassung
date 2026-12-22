@@ -63,11 +63,16 @@ private fun JSONObject.time(vararg keys: String) = keys.firstNotNullOfOrNull {
     timestamp(optString(it)).takeIf { n -> n > 0L }
 } ?: 0L
 
+private fun JSONObject.accuracy(): Double? = listOf("accuracy", "accuracyMeters", "horizontalAccuracy")
+    .mapNotNull { optDouble(it).takeIf { a -> a.isFinite() && a >= 0 } }.maxOrNull()
+
 /** Bounded preview, safe to discard. Do not retain coordinates outside configured workplaces. */
 internal class LocationImport(private val places: List<Workplace>, private val now: Long) {
     private val fixes = mutableListOf<PointFix>()
     private val visits = mutableListOf<Visit>()
     private var invalid = 0
+    private var samples = 0
+    private var processed = 0
 
     private fun closest(fix: PointFix): Workplace? = places.asSequence()
         .map { it to it.distance(fix) }
@@ -80,13 +85,14 @@ internal class LocationImport(private val places: List<Workplace>, private val n
         end: Long? = null,
         accuracy: Double? = null
     ) {
-        require(fixes.size + visits.size < 100_000) { "Zu viele Punkte. Bitte Datei nach Monaten aufteilen." }
+        require(++processed <= 100_000) { "Zu viele Punkte. Bitte Datei nach Monaten aufteilen." }
         val fix = coords?.let { PointFix(it.first, it.second, time, accuracy?.takeIf { a -> a >= 0 && a.isFinite() }) }
         if (fix == null || !fix.valid() || time > now || (end != null && (end <= time || end > now))) {
             invalid++
         } else if (end != null) {
             closest(fix)?.let { visits.add(Visit(it, fix, end)) }
         } else {
+            samples++
             fixes.add(fix)
         }
     }
@@ -96,19 +102,21 @@ internal class LocationImport(private val places: List<Workplace>, private val n
 
     private fun takeout(root: JSONObject) {
         root.optJSONArray("locations").objects {
-            observe(fromE7(it), it.time("timestamp", "timestampMs"), accuracy = it.optDouble("accuracy"))
+            observe(fromE7(it), it.time("timestamp", "timestampMs"), accuracy = it.accuracy())
         }
         root.optJSONArray("timelineObjects").objects {
             val visit = it.optJSONObject("placeVisit") ?: return@objects
             val period = visit.optJSONObject("duration")
-            observe(visit.optJSONObject("location")?.let(::fromE7),
+            val location = visit.optJSONObject("location")
+            observe(location?.let(::fromE7),
                 period?.time("startTimestamp", "startTimestampMs") ?: 0L,
-                period?.time("endTimestamp", "endTimestampMs") ?: 0L)
+                period?.time("endTimestamp", "endTimestampMs") ?: 0L,
+                location?.accuracy() ?: visit.accuracy())
         }
         root.optJSONArray("rawSignals").objects {
             val fix = it.optJSONObject("position") ?: return@objects
             observe(position(fix.optString("LatLng", fix.optString("latLng"))),
-                fix.time("timestamp"), accuracy = fix.optDouble("accuracyMeters"))
+                fix.time("timestamp"), accuracy = fix.accuracy())
         }
     }
 
@@ -116,14 +124,16 @@ internal class LocationImport(private val places: List<Workplace>, private val n
         val start = segment.time("startTime")
         segment.optJSONObject("visit")?.let {
             val candidate = it.optJSONObject("topCandidate") ?: it
-            val location = candidate.optJSONObject("placeLocation")?.optString("latLng")
+            val details = candidate.optJSONObject("placeLocation")
+            val location = details?.optString("latLng")
                 ?: candidate.optString("placeLocation")
-            observe(position(location), start, segment.time("endTime"))
+            observe(position(location), start, segment.time("endTime"),
+                details?.accuracy() ?: candidate.accuracy() ?: it.accuracy())
         }
         segment.optJSONArray("timelinePath").objects {
             val minutes = it.optDouble("durationMinutesOffsetFromStartTime")
             val time = if (minutes in 0.0..10080.0 && start > 0) start + (minutes * 60_000).toLong() else it.time("time")
-            observe(position(it.optString("point")), time)
+            observe(position(it.optString("point")), time, accuracy = it.accuracy())
         }
     }
 
@@ -134,11 +144,12 @@ internal class LocationImport(private val places: List<Workplace>, private val n
         fun pair(c: JSONArray) = c.optDouble(1) to c.optDouble(0)
         when (geometry.optString("type")) {
             "Point" -> observe(pair(coords), props.time("time", "timestamp", "startTime", "timestampMs"),
-                if (props.has("endTime")) props.time("endTime") else null, props.optDouble("accuracy"))
+                if (props.has("endTime")) props.time("endTime") else null, props.accuracy())
             "LineString", "MultiPoint" -> {
                 val times = props.optJSONArray("coordTimes") ?: props.optJSONArray("times")
                 for (i in 0 until coords.length()) {
-                    observe(coords.optJSONArray(i)?.let(::pair), timestamp(times?.optString(i).orEmpty()))
+                    val accuracy = props.optJSONArray("accuracy")?.optDouble(i) ?: props.accuracy()
+                    observe(coords.optJSONArray(i)?.let(::pair), timestamp(times?.optString(i).orEmpty()), accuracy = accuracy)
                 }
             }
             else -> invalid++
@@ -186,6 +197,7 @@ internal class LocationImport(private val places: List<Workplace>, private val n
             override fun resolveEntity(publicId: String?, systemId: String?): InputSource =
                 throw SAXException("Keine externen Quellen.")
             override fun startElement(uri: String?, local: String, qName: String?, attrs: Attributes) {
+                if (local == "trkseg" || local == "trk" || local == "rte") finishSamples()
                 if (local in points) {
                     coords = (attrs.getValue("lat").orEmpty().toDoubleOrNull() ?: Double.NaN) to
                         (attrs.getValue("lon").orEmpty().toDoubleOrNull() ?: Double.NaN)
@@ -198,6 +210,7 @@ internal class LocationImport(private val places: List<Workplace>, private val n
             }
             override fun endElement(uri: String?, local: String, qName: String?) {
                 reading = false
+                if (local == "trkseg" || local == "trk" || local == "rte") finishSamples()
                 if (local in points) {
                     observe(coords, timestamp(time.toString().trim()))
                     coords = null
@@ -216,6 +229,13 @@ internal class LocationImport(private val places: List<Workplace>, private val n
             '[', '{' -> json(raw)
             else -> error("Erwartet wird eine unkomprimierte GPX-, GeoJSON- oder Timeline-Datei.")
         }
+        finishSamples()
+        val unique = visits.distinctBy { it.key }.sortedBy { it.fix.time }
+        return ImportPreview(unique, invalid, samples)
+    }
+
+    private fun finishSamples() {
+        if (fixes.isEmpty()) return
         var pending: Visit? = null
         fun finish() {
             pending?.takeIf { it.end - it.fix.time >= 120_000L }?.let(visits::add)
@@ -232,13 +252,14 @@ internal class LocationImport(private val places: List<Workplace>, private val n
             }
         }
         finish()
-        val unique = visits.distinctBy { it.key }.sortedBy { it.fix.time }
-        return ImportPreview(unique, invalid, fixes.size)
+        fixes.clear()
     }
 }
 
-internal fun acceptFence(lastTransition: String?, lastTime: Long, event: String, time: Long) =
-    event in setOf("ENTER", "EXIT") && time > lastTime && lastTransition != event
+// A later dwell can be the first signal after a missing departure.
+internal fun acceptFence(lastTransition: String?, lastTime: Long, event: String, time: Long, interrupted: Boolean = false) =
+    event in setOf("ENTER", "EXIT") && time > lastTime &&
+        (lastTransition != event || (event == "ENTER" && (interrupted || time - lastTime >= 30 * 60_000L)))
 
 internal fun uncertainFence(place: Workplace, fix: PointFix?, received: Long, lastTime: Long): Boolean =
     fix == null || !fix.valid() || fix.accuracy == null || fix.accuracy > place.radius ||

@@ -99,7 +99,8 @@ class GeographyTest {
     }
 
     @Test fun duplicateAndOutOfOrderGeofenceTransitions() {
-        assertFalse(acceptFence("ENTER", start, "ENTER", now))
+        assertFalse(acceptFence("ENTER", start, "ENTER", start + 60_000))
+        assertTrue(acceptFence("ENTER", start, "ENTER", now))
         assertFalse(acceptFence("ENTER", now, "EXIT", start))
         assertTrue(acceptFence("ENTER", start, "EXIT", now))
         assertTrue(acceptFence(null, 0, "ENTER", now))

@@ -42,6 +42,11 @@ fun UpdatePage() {
         if (context.packageName != APP_ID) {
             Text("Diese Testversion meldet nur stabile Ausgaben mit höherem Versionscode. Die offizielle App lässt sich hier nicht direkt installieren.")
             Text("Exportiere unter „Sicherung & Wiederherstellung“ eine verschlüsselte Sicherung. Installiere die offizielle App separat und stelle die Daten dort wieder her. Prüfe die Daten, bevor du die Testversion entfernst.")
+            Action("Installationsanleitung auf GitHub") {
+                val url = Uri.parse("https://github.com/$REPOSITORY#readme")
+                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW,url)) }
+                    .onFailure { context.tell("Öffne die Anleitung unter $url") }
+            }
         }
         p.getString(UPDATE_PAUSE_NOTICE, null)?.let { Text(it) }
         Text(lastCheck ?: "Bei der Prüfung wird eine Verbindung zu GitHub hergestellt.")

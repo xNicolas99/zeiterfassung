@@ -16,6 +16,9 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import kotlinx.coroutines.*
 import org.json.JSONObject
@@ -40,8 +43,17 @@ fun LocationPage(rows: List<Entry>) {
         registerPlaces(context)
         onPauseOrDispose { }
     }
-    val proposal = remember(rows, revision) { pendingFence(context, rows) }
-    if (proposal != null) key(proposal.id) { ConfirmLocation(proposal) }
+    val decision = remember(rows, revision) { currentFence(context, rows) }
+    val proposal = decision.proposal
+    if (proposal != null) {
+        LaunchedEffect(proposal.id) {
+            delay((proposal.at + FENCE_TTL - System.currentTimeMillis()).coerceAtLeast(1L))
+            revision++
+        }
+        if (settings.getString(SNOOZED_FENCE, null) != proposal.id) {
+            key(proposal.id) { ConfirmLocation(proposal) }
+        } else Hint("Standorthinweis verschoben. Die Erinnerung erscheint frühestens nach 15 Minuten.")
+    } else decision.reason?.let { Hint(it) }
     if (editing != null) {
         PlaceEditor(places.find { it.id == editing }, places) { editing = null }
     } else {
@@ -74,16 +86,14 @@ private fun ConfirmLocation(geo: Entry) {
     var edit by rememberSaveable { mutableStateOf(false) }
     var time by rememberSaveable { mutableStateOf(stamp(geo.at).substringAfter(' ')) }
     val zoned = Instant.ofEpochMilli(geo.at).atZone(ZoneId.systemDefault())
-    var date by remember { mutableStateOf(zoned.toLocalDate()) }
-    var hidden by remember { mutableStateOf(false) }
+    var epochDay by rememberSaveable { mutableLongStateOf(zoned.toLocalDate().toEpochDay()) }
+    val date = LocalDate.ofEpochDay(epochDay)
     fun confirm(at: Long) {
         scope.launch {
             runCatching { confirmFence(ctx, geo, at) }
                 .onFailure { ctx.tell(it.message ?: "Bitte Zeitachse prüfen.") }
-                .onSuccess { hidden = true }
         }
     }
-    if (hidden) return
     Panel(geo.str("place")) {
         Text(if (start) "Arbeitsbeginn bestätigen?" else "Arbeitsende bestätigen?")
         Text("Geschätzte Zeit · ${stamp(geo.at)}")
@@ -92,7 +102,7 @@ private fun ConfirmLocation(geo: Entry) {
         Action(if (start) "Jetzt starten" else "Jetzt beenden") { confirm(System.currentTimeMillis()) }
         Action("Andere Uhrzeit eintragen") { edit = !edit }
         if (edit) {
-            DateField("Datum", date) { date = it }
+            DateField("Datum", date) { epochDay = it.toEpochDay() }
             Field("Uhrzeit (HH:mm oder HH:mm:ss)", time) { time = it }
             Button(onClick = {
                 val at = runCatching {
@@ -103,14 +113,14 @@ private fun ConfirmLocation(geo: Entry) {
                 if (at == null) ctx.tell("Ungültige oder mehrdeutige Ortszeit.") else confirm(at)
             }) { Text("Zeit bestätigen") }
         }
-        TextButton(onClick = { dismissFence(ctx, geo.id, true); hidden = true }) { Text("Später erinnern") }
-        TextButton(onClick = { dismissFence(ctx, geo.id); hidden = true }) { Text("Ignorieren") }
+        TextButton(onClick = { dismissFence(ctx, geo.id, true) }) { Text("Später erinnern") }
+        TextButton(onClick = { dismissFence(ctx, geo.id) }) { Text("Ignorieren") }
     }
 }
 
 @Composable
 @Suppress("DEPRECATION")
-private fun PlaceEditor(place: Workplace?, places: List<Workplace>, close: () -> Unit) {
+internal fun PlaceEditor(place: Workplace?, places: List<Workplace>, close: () -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var name by rememberSaveable { mutableStateOf(place?.name.orEmpty()) }
@@ -122,6 +132,7 @@ private fun PlaceEditor(place: Workplace?, places: List<Workplace>, close: () ->
     var enabled by rememberSaveable { mutableStateOf(place?.enabled ?: true) }
     var address by rememberSaveable { mutableStateOf("") }
     var info by remember { mutableStateOf("") }
+    var locationInfo by rememberSaveable { mutableStateOf("") }
     var deleting by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     fun setPoint(latitude: Double, longitude: Double) {
@@ -157,20 +168,20 @@ private fun PlaceEditor(place: Workplace?, places: List<Workplace>, close: () ->
     }
     fun locate() {
         busy = true
-        info = "Standort wird ermittelt …"
+        locationInfo = "Standort wird ermittelt …"
         scope.launch {
             val p = currentFix(ctx, false)
             if (p != null) {
                 setPoint(p.lat, p.lon)
-                info = p.accuracy?.let { "Genauigkeit ± ${it.roundToInt()} m" } ?: "Genauigkeit unbekannt"
-            } else info = "Kein aktueller Standort. Prüfe Standortdienst, Berechtigung und Google Play-Dienste."
+                locationInfo = p.accuracy?.let { "Genauigkeit ± ${it.roundToInt()} m" } ?: "Genauigkeit unbekannt"
+            } else locationInfo = "Kein aktueller Standort. Prüfe Standortdienst, Berechtigung und Google Play-Dienste."
             busy = false
         }
     }
     val request = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         if (ctx.canLocate(false)) locate() else {
             diagnose(ctx, DiagnosticEvent.GEO_FINE_MISSING)
-            info = "Für diese Funktion ist der genaue Standort erforderlich."
+            locationInfo = "Für diese Funktion ist der genaue Standort erforderlich."
         }
     }
     Panel(if (place == null) "Neuer Arbeitsort" else "Arbeitsort bearbeiten") {
@@ -183,6 +194,16 @@ private fun PlaceEditor(place: Workplace?, places: List<Workplace>, close: () ->
             if (!busy) {
                 if (ctx.canLocate(false)) locate()
                 else request.launch(arrayOf(ACCESS_FINE_LOCATION, ACCESS_COARSE_LOCATION))
+            }
+        }
+        if (locationInfo.isNotBlank()) {
+            Text(locationInfo, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+            if (!ctx.canLocate(false)) {
+                Action("Standortberechtigung prüfen") {
+                    ctx.openGeoSettings(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx.packageName}")))
+                }
+            } else if (!ctx.locationOn()) Action("Gerätestandort aktivieren") {
+                ctx.openGeoSettings(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
             }
         }
         Field("Adresse suchen", address) { address = it }
@@ -246,7 +267,8 @@ private fun LocationSettings() {
     }
     fun change(key: String, value: Boolean) {
         settings.edit().putBoolean(key, value).apply()
-        if (!value) clearFenceAlerts(ctx)
+        if (!value && key == "geofencing") interruptDetection(ctx)
+        else if (!value) clearFenceAlerts(ctx)
         if (key == "geofencing") registerPlaces(ctx)
     }
     Panel("Standorterkennung") {

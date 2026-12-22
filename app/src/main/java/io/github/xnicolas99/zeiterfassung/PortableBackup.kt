@@ -191,6 +191,7 @@ internal object PortableBackup {
                     digest.update(buffer, 0, size)
                     n -= size
                 }
+                dest?.fd?.sync()
             }
             require(digest.digest().asHex() == hash)
         }

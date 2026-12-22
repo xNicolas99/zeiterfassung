@@ -34,12 +34,17 @@ private fun JSONObject.positive(key: String, maximum: Long): Long {
     return getLong(key).also { require(it in 1..maximum) }
 }
 
+internal class MissingManifest : IllegalArgumentException()
+
 internal fun parseRelease(json: JSONObject): PublishedRelease {
     require(json.get("draft") == false && json.get("prerelease") == false)
     val tag = json.getString("tag_name")
     require(tag.startsWith("v") && tag.length < 65 && stableVersion.matches(tag.drop(1)))
     val assets = json.getJSONArray("assets")
     val expected = mapOf(APK to MAX_APK, INDEX to 16384L, "$APK.sha256" to 1024L)
+    if ((0 until assets.length()).none { assets.getJSONObject(it).optString("name") == INDEX }) {
+        throw MissingManifest()
+    }
     require(assets.length() == expected.size)
     val byName = (0 until assets.length()).map { assets.getJSONObject(it) }.associateBy { it.getString("name") }
     require(byName.keys == expected.keys)
