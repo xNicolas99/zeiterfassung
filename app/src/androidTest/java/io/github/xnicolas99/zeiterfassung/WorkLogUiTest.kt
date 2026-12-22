@@ -29,11 +29,13 @@ class WorkLogUiTest {
         val store = ledger(ui.activity)
         Assume.assumeTrue(runBlocking { store.rows().isEmpty() })
         fun await(text: String) {
-            ui.waitUntil(90000L) { ui.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
+            ui.waitUntil(90000L) { ui.onAllNodes(hasText(text) and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
         }
         for (caption in listOf("Arbeit beginnen","Pause beginnen","Pause beenden","Feierabend")) {
             await(caption)
             ui.onNodeWithText(caption).performScrollTo().performClick()
+            // The finish action is visible both during a break and after resuming.
+            if (caption == "Pause beenden") await("Pause beginnen")
         }
         await("Arbeit beginnen")
         ui.activityRule.scenario.recreate()
