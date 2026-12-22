@@ -106,7 +106,8 @@ for test_name in weekAndModelAreReachableWithoutPermissions liveStartBreakResume
     annualStatisticsKeepLabelAndHoursIntactAt320DpAndLargeText normalWidthKeepsHoursBesideLabel \
     longValuesWrapWithoutTruncatingEitherDuration veryLargeTextKeepsLabelReadable \
     annualBarsKeepMonthNamesIntactAt320DpAndDoubleTextSize \
-    onlyNewRegionsRequestInitialDwellAndBothRetainFutureTransitions \
+    onlyUninterruptedOpenVisitsSuppressInitialDwellAndBothRetainFutureTransitions \
+    upgradeFromIdsOnlyPreservesDwellUntilAnOpenVisitIsKnown \
     emojiBoundariesSurviveRoomAndVerifiedBackup cancellingAfterRoomCommitStillRestoresPreferencesAndReschedules \
     alreadyCancelledConfirmationPublishesNothing oldPendingUpdateCannotResetAnUnresolvedClockJump \
     manualStartCorrectionAndUpdateRemainOneAuditableShift recoverOnEmptyDatabaseAndRejectDivergence; do

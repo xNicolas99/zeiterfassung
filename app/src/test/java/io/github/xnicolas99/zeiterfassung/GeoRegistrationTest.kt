@@ -16,13 +16,58 @@ class GeoRegistrationTest {
             .put("lat", 0).put("lon", 0).put("radius", radius), 7, id)
     private val office = place(1, "a", "Büro")
     private val arrival = row(2, "GEO", JSONObject().put("event", "ENTER").put("placeId", "a"))
-    private val registered = planFences(listOf(office), emptySet(), null, 3, 0)
+    private val registered = planFences(listOf(office), emptySet(), null, 3, 0, now = at(12))
+
+    @Test fun currentRegistrationAloneDoesNotProveAnOpenVisit() {
+        fun fresh(rows: List<Entry>) = planFences(rows, registered.ids, registered.markers, 3, 0, now = at(12))
+        val noVisit = fresh(listOf(office))
+        assertEquals("a", noVisit.initial.single().id)
+        assertTrue(noVisit.renewed.isEmpty())
+        val yesterday = listOf(
+            office.copy(at = at(-17), recorded = at(-17)),
+            arrival.copy(at = at(-16), recorded = at(-16)),
+            row(3, "GEO", JSONObject().put("event", "EXIT").put("placeId", "a"))
+                .copy(at = at(-8), recorded = at(-8))
+        )
+        assertEquals("a", fresh(yesterday).initial.single().id)
+        val today = yesterday + arrival.copy(seq = 4, id = "today")
+        assertEquals("a", fresh(today).renewed.single().id)
+        assertEquals("a", fresh(listOf(office, arrival.copy(source = "Import"))).initial.single().id)
+    }
+
+    @Test fun anOpenArrivalMustBeRecentEvenWhenUpgradingFromIdsOnly() {
+        val rows = listOf(office, arrival)
+        for (markers in listOf(registered.markers, null)) {
+            fun atTime(now: Long) = planFences(rows, registered.ids, markers, 3, 0, now)
+            assertEquals("a", atTime(arrival.at).renewed.single().id)
+            assertEquals("a", atTime(arrival.at + 86_400_000).renewed.single().id)
+            assertEquals("a", atTime(arrival.at + 86_400_001).initial.single().id)
+            assertEquals("a", atTime(arrival.at - 1).initial.single().id)
+        }
+        assertTrue(planFences(rows, registered.ids, emptySet(), 3, 0, now = at(12)).renewed.isEmpty())
+        assertTrue(planFences(rows, emptySet(), registered.markers, 3, 0, now = at(12)).renewed.isEmpty())
+    }
+
+    @Test fun latestSignalIsConsideredSeparatelyForEachWorkplaceWithCurrentMarkers() {
+        val warehouse = place(2, "b", "Lager")
+        val places = listOf(office, warehouse)
+        val both = planFences(places, emptySet(), null, 3, 0, now = at(12))
+        fun fresh(rows: List<Entry>) = planFences(rows, both.ids, both.markers, 3, 0, now = at(12))
+        val visits = places + arrival.copy(seq = 3, id = "atOffice") +
+            row(4, "GEO", JSONObject().put("event", "ENTER").put("placeId", "b"), 9) +
+            row(5, "GEO", JSONObject().put("event", "EXIT").put("placeId", "b"), 10)
+        assertEquals("a", fresh(visits).renewed.single().id)
+        assertEquals("b", fresh(visits).initial.single().id)
+        val closed = visits + row(6, "GEO", JSONObject().put("event", "EXIT").put("placeId", "a"), 11)
+        assertTrue(fresh(closed).renewed.isEmpty())
+        assertEquals(setOf("a", "b"), fresh(closed).initial.map { it.id }.toSet())
+    }
 
     @Test fun reopeningAtNoonPreservesTheMorningVisitAndTheDeparturePrompt() {
         assertEquals(listOf("a"), registered.initial.map { it.id })
         val start = row(3, "START", JSONObject().put("placeId", "a"))
         val morning = listOf(office, arrival, start)
-        val noon = planFences(morning, registered.ids, registered.markers, 3, 0)
+        val noon = planFences(morning, registered.ids, registered.markers, 3, 0, now = at(12))
         assertTrue(noon.initial.isEmpty())
         assertEquals("a", noon.renewed.single().id)
         // A genuine dwell after a missed exit must still start a new visit.
@@ -39,15 +84,21 @@ class GeoRegistrationTest {
 
     @Test fun rebootInterruptionAndEditedLocationRearmOnlyAsNeeded() {
         fun plan(rows: List<Entry>, boot: Int = 3, interruption: Long = 0) =
-            planFences(rows, registered.ids, registered.markers, boot, interruption)
+            planFences(rows, registered.ids, registered.markers, boot, interruption, now = at(12))
         val rows = listOf(office, arrival)
-        assertTrue(plan(rows, boot = 4).renewed.isEmpty())
+        val rebooted = plan(rows, boot = 4)
+        assertTrue(rebooted.renewed.isEmpty())
+        assertEquals("a", planFences(rows, rebooted.ids, rebooted.markers, 4, 0, now = at(12)).initial.single().id)
         assertTrue(plan(rows, boot = -1).renewed.isEmpty())
         val resumed = plan(rows, interruption = at(11))
         assertEquals("a", resumed.initial.single().id)
-        assertTrue(planFences(rows, resumed.ids, resumed.markers, 3, at(11)).initial.isEmpty())
+        assertEquals("a", planFences(rows, resumed.ids, resumed.markers, 3, at(11), now = at(12)).initial.single().id)
+        val afterResume = rows + arrival.copy(seq = 3, id = "new", at = at(12), recorded = at(12))
+        assertEquals("a", planFences(afterResume, resumed.ids, resumed.markers, 3, at(11), now = at(12)).renewed.single().id)
         val changed = place(3, "a", "Büro", 300)
         assertEquals(300, plan(rows + changed).initial.single().radius)
+        val updated = plan(rows + changed)
+        assertEquals("a", planFences(rows + changed, updated.ids, updated.markers, 3, 0, now = at(12)).initial.single().id)
         assertTrue(plan(rows + changed.copy(deleted = true)).ids.isEmpty())
         val extra = place(3, "b", "Lager")
         val both = plan(rows + extra)
@@ -58,12 +109,14 @@ class GeoRegistrationTest {
 
     @Test fun upgradingFromIdsOnlyRequiresAnUninterruptedOpenVisit() {
         fun upgrade(rows: List<Entry>, boot: Int = 3, interruption: Long = 0) =
-            planFences(rows, setOf("a"), null, boot, interruption)
+            planFences(rows, setOf("a"), null, boot, interruption, now = at(17))
         val rows = listOf(office, arrival)
         assertTrue(upgrade(rows).initial.isEmpty())
         assertTrue(upgrade(rows, boot = 4).renewed.isEmpty())
         assertTrue(upgrade(rows, interruption = at(9)).renewed.isEmpty())
         assertTrue(upgrade(listOf(office)).renewed.isEmpty())
+        val exit = row(3, "GEO", JSONObject().put("event", "EXIT").put("placeId", "a"), 16)
+        assertEquals("a", upgrade(rows + exit).initial.single().id)
         assertTrue(upgrade(rows + place(3, "a", "Büro", 230)).renewed.isEmpty())
     }
 

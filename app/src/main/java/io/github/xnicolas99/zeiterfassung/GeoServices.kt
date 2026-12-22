@@ -169,7 +169,7 @@ class RegisterPlacesWorker(context: Context, params: WorkerParameters) : Corouti
             val plan = planFences(if (enabled) ledger(ctx).rows() else emptyList(), previous,
                 settings.getStringSet(FENCE_MARKERS, null),
                 Settings.Global.getInt(ctx.contentResolver, Settings.Global.BOOT_COUNT, -1),
-                settings.getLong(INTERRUPTED, 0L))
+                settings.getLong(INTERRUPTED, 0L), now = System.currentTimeMillis())
             if (enabled && plan.ids.isEmpty()) diagnose(ctx, DiagnosticEvent.GEO_NO_PLACES)
             if (previous.isEmpty() && plan.ids.isEmpty()) {
                 report(if (enabled) "Keine aktiven Arbeitsorte" else "Ausgeschaltet")

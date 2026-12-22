@@ -11,26 +11,29 @@ internal data class FencePlan(
 
 /** Initial dwell applies to a whole Play services request, so split mixed updates by place. */
 internal fun planFences(
-    rows: List<Entry>, previousIds: Set<String>, previousMarkers: Set<String>?, boot: Int, interruptedAt: Long
+    rows: List<Entry>, previousIds: Set<String>, previousMarkers: Set<String>?, boot: Int, interruptedAt: Long,
+    now: Long
 ): FencePlan {
     val active = rows.active()
     val places = workplaces(rows).filter { it.enabled }.take(100)
     val revisions = active.filter { it.kind == "PLACE" }.associate { it.id to it.seq }
-    // Older versions saved only IDs. Carry forward an open visit only when its
-    // actual arrival proves continuity across an app update on the same boot.
-    val legacy = if (previousMarkers == null && previousIds.isNotEmpty())
-        active.filter { it.kind == "GEO" && it.source == "Geofence" }.associateBy { it.str("placeId") }
-    else emptyMap()
+    // Registration proves the region was configured, not that anyone is still inside.
+    // Include departures so that the last signal closes any earlier arrival at this place.
+    val lastSignals = active.asSequence()
+        .filter { it.kind == "GEO" && it.source == "Geofence" }
+        .associateBy { it.str("placeId") }
     val markers = mutableSetOf<String>()
     val (renewed, initial) = places.partition { place ->
         val revision = revisions.getValue(place.id)
         // Journal sequence numbers are unique, including for edits under the same place ID.
         val marker = "$boot:$interruptedAt:$revision"
         markers.add(marker)
-        boot >= 0 && place.id in previousIds && (previousMarkers?.contains(marker)
-            ?: (legacy[place.id]?.let {
-                it.boot == boot && it.seq > revision && it.at >= interruptedAt && it.str("event") == "ENTER"
-            } == true))
+        val last = lastSignals[place.id]
+        // Versions before registration markers saved just the IDs. The same open-visit
+        // checks apply both on upgrade and on every subsequent registration.
+        place.id in previousIds && (previousMarkers == null || marker in previousMarkers) &&
+            last != null && last.str("event") == "ENTER" && last.seq > revision &&
+            boot >= 0 && last.boot == boot && last.at >= interruptedAt && now - last.at in 0L..MAX_VISIT
     }
     return FencePlan(renewed, initial, markers)
 }
