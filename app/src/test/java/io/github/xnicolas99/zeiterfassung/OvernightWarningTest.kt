@@ -61,10 +61,74 @@ class OvernightWarningTest {
         },next))
     }
 
-    @Test fun adjacentSectionsRemainSeparateAndAnEndAtMidnightIsExclusive() {
-        val split = rows("START" to at(8),"END" to at(14),"START" to at(14),"END" to at(20))
-        assertFalse(tooLong in warnings(split,date))
-        assertFalse(missingBreak in warnings(split,date))
+    @Test fun laterReentryDoesNotHideTheFirstArrivalOfTheDay() {
+        val work = rows("GEO" to at(8),"GEO" to at(9,55),"START" to at(10),"END" to at(14))
+            .map { if (it.kind == "GEO") it.copy(payload = """{"event":"ENTER"}""") else it }
+        assertTrue(wrongArrival in warnings(work,date,at(15)))
+        assertFalse(wrongArrival in warnings(work.drop(1),date,at(15)))
+    }
+
+    @Test fun adjacentSectionsAndShortGapsStillRequireABreakAndCountTowardsTheLimit() {
+        for (split in listOf(
+            rows("START" to at(8),"END" to at(14),"START" to at(14),"END" to at(20)),
+            rows("START" to at(7),"END" to at(12),"START" to at(12,10),"END" to at(18))
+        )) {
+            val notices = warnings(split,date,at(21))
+            assertEquals(1,notices.count { it == tooLong })
+            assertEquals(1,notices.count { it == missingBreak })
+        }
+    }
+
+    @Test fun lunchGapSatisfiesBreakRequirementWithoutBecomingARecordedPause() {
+        val split = rows("START" to at(8),"END" to at(12),"START" to at(13),"END" to at(17))
+            .map { when (it.at) {
+                at(8) -> it.copy(payload = """{"company":"A"}""")
+                at(13) -> it.copy(payload = """{"company":"B"}""")
+                else -> it
+            } }
+        val notices = warnings(split,date,at(18))
+        assertFalse(tooLong in notices)
+        assertFalse(missingBreak in notices)
+        assertFalse("Kurze Ruhezeit" in notices)
+        assertEquals(8*3600L,day(split,date).net)
+        assertEquals(0L,day(split,date).pause)
+    }
+
+    @Test fun pauseClosedByEndAndGapUntilRestartCountOnceEach() {
+        fun split(restart: Long) = rows("START" to at(8),"PAUSE" to at(11,50),"END" to at(12),
+            "START" to restart,"END" to at(17))
+        val enough = split(at(12,20))
+        assertFalse(missingBreak in warnings(enough,date,at(18)))
+        assertTrue(missingBreak in warnings(split(at(12,19)),date,at(18)))
+        assertEquals(10*60L,day(enough,date).pause)
+        assertEquals(510*60L,day(enough,date).net)
+    }
+
+    @Test fun shortGapAcrossMidnightWarnsOnBothDays() {
+        val split = rows("START" to at(18),"END" to at(23,55),"START" to at(24,5),"END" to at(30))
+        for (day in listOf(date,next)) {
+            val notices = warnings(split,day,at(31))
+            assertTrue(tooLong in notices)
+            assertTrue(missingBreak in notices)
+        }
+    }
+
+    @Test fun configuredRestSeparatesWorkdaysExactlyAtTheThreshold() {
+        val limits = rows("LIMITS" to at(16)).single().copy(id="limits",seq=5,
+            payload = """{"min":3,"max":10,"short":30,"extended":45}""")
+        fun split(restart: Long) =
+            rows("START" to at(18),"END" to at(24),"START" to restart,"END" to at(33)) + limits
+        for (day in listOf(date,next)) {
+            val joined = warnings(split(at(26,59)),day,at(34))
+            assertTrue(tooLong in joined)
+            assertFalse(missingBreak in joined)
+            val separated = warnings(split(at(27)),day,at(34))
+            assertFalse(tooLong in separated)
+            assertFalse(missingBreak in separated)
+        }
+    }
+
+    @Test fun anEndAtMidnightIsExclusive() {
         val ended = rows("START" to at(12),"END" to at(24))
         assertTrue(tooLong in warnings(ended,date))
         assertFalse(tooLong in warnings(ended,next))

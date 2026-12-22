@@ -268,56 +268,60 @@ fun vacation(rows: List<Entry>, year: Int): Vacation {
         entitlement?.amount("carry") ?: 0.0,counts[0],counts[1],counts[2],counts[3])
 }
 
-private data class ShiftDuration(val net: Long, val pause: Long)
+private data class WorkdayDuration(val net: Long, val pause: Long)
 
-// Accounts use calendar days. Duration warnings instead concern the entire
-// START…END interval on each day it touches, including a still-running break.
-private fun shiftDurations(clocks: List<Entry>, date: LocalDate, now: Long): List<ShiftDuration> = buildList {
+// Group the entire timeline before selecting a calendar day. A short END→START gap
+// counts only for these warnings. It does not create a pause in the journal or totals.
+private fun workdayDurations(
+    clocks: List<Entry>, date: LocalDate, now: Long, minimumRestMs: Long
+): List<WorkdayDuration> = buildList {
     val from = date.ms()
     val until = date.plusDays(1).ms()
-    var index = clocks.indexOfLast { it.at < from && it.kind == "END" } + 1
-    while (index < clocks.size) {
-        val start = clocks[index++]
-        if (start.at >= until) break
-        if (start.kind != "START") continue
-        var end = now
-        var pause = 0L
-        while (index < clocks.size) {
-            val event = clocks[index++]
-            if (event.kind == "END") {
-                end = event.at
-                break
+    var netMs = 0L
+    var pauseMs = 0L
+    var touchesDate = false
+    for ((index, event) in clocks.withIndex()) {
+        if (event.at >= until && !touchesDate) break
+        val next = clocks.getOrNull(index + 1)
+        val end = next?.at ?: now
+        val elapsed = (end - event.at).coerceAtLeast(0L)
+        if (event.kind == "END") {
+            if (next?.kind == "START" && elapsed < minimumRestMs) {
+                pauseMs += elapsed
+                continue
             }
-            if (event.kind == "PAUSE") {
-                pause += ((clocks.getOrNull(index)?.at ?: now) - event.at).coerceAtLeast(0)
-            }
-        }
-        if (end > from && end > start.at) {
-            add(ShiftDuration((end - start.at - pause).coerceAtLeast(0) / 1000, pause / 1000))
+            if (touchesDate) add(WorkdayDuration(netMs / 1000, pauseMs / 1000))
+            netMs = 0L
+            pauseMs = 0L
+            touchesDate = false
+        } else {
+            if (elapsed > 0 && event.at < until && end > from) touchesDate = true
+            if (event.kind == "PAUSE") pauseMs += elapsed else netMs += elapsed
         }
     }
+    // A running section has no END yet.
+    if (touchesDate) add(WorkdayDuration(netMs / 1000, pauseMs / 1000))
 }
 
 fun warnings(rows: List<Entry>, date: LocalDate, now: Long = System.currentTimeMillis()): List<String> = buildList {
     val d = day(rows,date,now)
     val daily = rows.active()
     val limits = daily.lastOrNull { it.kind == "LIMITS" }
-    fun limit(k: String, fallback: Long) = limits?.num(k) ?: fallback
+    fun limit(k: String, fallback: Long) = limits?.num(k)?.takeIf { it > 0 } ?: fallback
     fun enabled(k: String) = limits?.flag(k,true) != false
     val clocks = rows.clocks()
-    val shifts = shiftDurations(clocks,date,now)
-    if (enabled("long") && shifts.any { it.net > limit("max",10) * 3600 }) add("Ungewöhnlich langer Arbeitstag")
-    if (enabled("break") && shifts.any {
+    val minimumRestMs = limit("min",11) * 3_600_000L
+    val workdays = workdayDurations(clocks,date,now,minimumRestMs)
+    if (enabled("long") && workdays.any { it.net > limit("max",10) * 3600 }) add("Ungewöhnlich langer Arbeitstag")
+    if (enabled("break") && workdays.any {
             (it.net > 6 * 3600 && it.pause < limit("short",30) * 60) ||
                 (it.net > 9 * 3600 && it.pause < limit("extended",45) * 60)
         }) add("Pausenzeiten prüfen")
-    if (enabled("rest") && d.start != null) {
-        val minimum = limit("min",11) * 3_600_000L
-        if (clocks.indices.any { i ->
-            val start = clocks[i]
-            val prev = clocks.getOrNull(i - 1)
-            start.kind == "START" && prev?.kind == "END" && start.date() == date && start.at - prev.at < minimum
-        }) add("Kurze Ruhezeit")
+    // A lunch gap or employer change later on the same day is not an overnight rest.
+    val firstStart = clocks.indexOfFirst { it.kind == "START" && it.date() == date }
+    val previousEnd = clocks.getOrNull(firstStart - 1)?.takeIf { it.kind == "END" }
+    if (enabled("rest") && previousEnd != null && clocks[firstStart].at - previousEnd.at < minimumRestMs) {
+        add("Kurze Ruhezeit")
     }
     if (enabled("open") && d.start != null && d.end == null && date < now.local().toLocalDate()) add("Arbeitsende fehlt")
     if (enabled("conflict")) {
@@ -325,19 +329,16 @@ fun warnings(rows: List<Entry>, date: LocalDate, now: Long = System.currentTimeM
         if (rows.zipWithNext().any { (a,b) -> drift(a,b) && b.recorded.local().toLocalDate() == date })
             add("Gerätezeit ist gesprungen. Zeitangaben prüfen.")
     }
-    if (enabled("geo")) {
-        val index = clocks.indexOfFirst { it.kind == "START" && it.date() == date }
-        if (index >= 0) {
-            val start = clocks[index].at
-            // A re-entry during the previous night's shift belongs to that shift.
-            val previousEnd = clocks.getOrNull(index - 1)?.at ?: Long.MIN_VALUE
-            val end = clocks.asSequence().drop(index + 1).firstOrNull { it.kind == "END" }?.at ?: Long.MAX_VALUE
-            val arrival = daily.asSequence()
-                .filter { it.kind == "GEO" && it.at >= previousEnd && it.at < end &&
-                    it.date() == date && it.str("event") in setOf("ENTER","VISIT") }
-                .minByOrNull { abs(it.at - start) }
-            if (arrival != null && abs(arrival.at - start) > limit("difference",30) * 60000)
-                add("Ankunft weicht vom Arbeitsbeginn ab")
-        }
+    if (enabled("geo") && firstStart >= 0) {
+        val start = clocks[firstStart].at
+        // Restrict arrivals to the first section and exclude the previous night's visits.
+        val after = previousEnd?.at ?: Long.MIN_VALUE
+        val end = clocks.asSequence().drop(firstStart + 1).firstOrNull { it.kind == "END" }?.at ?: Long.MAX_VALUE
+        val arrival = daily.asSequence()
+            .filter { it.kind == "GEO" && it.at >= after && it.at < end &&
+                it.date() == date && it.str("event") in setOf("ENTER","VISIT") }
+            .minByOrNull { it.at }
+        if (arrival != null && abs(arrival.at - start) > limit("difference",30) * 60000)
+            add("Ankunft weicht vom Arbeitsbeginn ab")
     }
 }
