@@ -1,0 +1,221 @@
+package io.github.xnicolas99.zeiterfassung
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProvider
+import android.content.BroadcastReceiver
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.view.View
+import android.widget.RemoteViews
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.app.NotificationCompat
+import androidx.work.*
+import kotlinx.coroutines.*
+import java.time.LocalDateTime
+import java.util.concurrent.TimeUnit
+import kotlin.math.roundToInt
+
+private const val QUICK = "quick_clock"
+private const val NOTICES = "work_notices"
+private const val POLL = "worklog-reminders"
+
+private fun Context.enabled(type: Nudge) = prefs(this).getBoolean(type.key, type.default)
+private fun Context.locked() = prefs(this).getBoolean("lock", false)
+private fun Context.manager() = getSystemService(NotificationManager::class.java)!!
+private fun Context.canNotify() = (Build.VERSION.SDK_INT < 33 ||
+    checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) &&
+    manager().areNotificationsEnabled()
+
+private fun Context.openPage(nudge: Nudge, at: Long? = null): PendingIntent {
+    val intent = Intent(this, MainActivity::class.java).putExtra("page", nudge.page)
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+    if (at != null) intent.putExtra("at", at)
+    return PendingIntent.getActivity(this, nudge.notificationId, intent,
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+}
+
+private fun Context.punch(kind: String): PendingIntent = PendingIntent.getBroadcast(
+    this, 0, Intent(this, ClockReceiver::class.java).setAction(kind), PendingIntent.FLAG_IMMUTABLE
+)
+
+private fun Context.notification(channel: String, nudge: Nudge, message: String, at: Long? = null): NotificationCompat.Builder {
+    val clock = channel == QUICK
+    manager().createNotificationChannel(NotificationChannel(
+        channel, if (clock) "Zeiterfassung" else "Erinnerungen",
+        if (clock) NotificationManager.IMPORTANCE_LOW else NotificationManager.IMPORTANCE_DEFAULT
+    ))
+    return NotificationCompat.Builder(this, channel)
+        .setSmallIcon(R.drawable.ic_worklog_status)
+        .setContentTitle("WorkLog")
+        .setContentText(message)
+        .setStyle(NotificationCompat.BigTextStyle().bigText(message))
+        .setVisibility(NotificationCompat.VISIBILITY_SECRET)
+        .setContentIntent(openPage(nudge, at))
+        .setAutoCancel(!clock)
+        .setOnlyAlertOnce(clock)
+}
+
+@SuppressLint("MissingPermission")
+internal fun Context.remind(candidate: ReminderCandidate) {
+    val type = candidate.type
+    val tokenKey = "lastNotice:${type.name}"
+    if (!enabled(type) || !canNotify() || prefs(this).getString(tokenKey, "") == candidate.token) return
+    val message = if (locked()) "Öffne WorkLog für deine Erinnerung." else candidate.text
+    manager().notify(type.notificationId, notification(NOTICES, type, message, candidate.at).build())
+    prefs(this).edit().putString(tokenKey, candidate.token).apply()
+}
+
+private data class ButtonAction(val kind: String, val text: String)
+private fun nextAction(state: String) = when (state) {
+    "WORK" -> ButtonAction("PAUSE", "Pause")
+    "BREAK" -> ButtonAction("RESUME", "Weiter")
+    else -> ButtonAction("START", "Arbeit beginnen")
+}
+
+@SuppressLint("MissingPermission")
+fun refreshClock(context: Context, rows: List<Entry>) = with(context) {
+    val locked = locked()
+    val state = status(rows)
+    val action = nextAction(state)
+    val label = when {
+        locked -> "WorkLog"
+        state == "WORK" -> "WorkLog  ·  In Arbeit"
+        state == "BREAK" -> "WorkLog  ·  Pause"
+        else -> "WorkLog  ·  Frei"
+    }
+    val open = openPage(Nudge.CLOCK)
+    val widgetManager = AppWidgetManager.getInstance(this)
+    val component = ComponentName(this, WorkLogWidget::class.java)
+    if (widgetManager.getAppWidgetIds(component).isNotEmpty()) {
+        val widget = RemoteViews(packageName, R.layout.worklog_widget).apply {
+            setTextViewText(R.id.widget_open, label)
+            setOnClickPendingIntent(R.id.widget_open, open)
+            setTextViewText(R.id.widget_action, if (locked) "App entsperren" else action.text)
+            setOnClickPendingIntent(R.id.widget_action, if (locked) open else punch(action.kind))
+            setViewVisibility(R.id.widget_end, if (locked || state == "OFF") View.GONE else View.VISIBLE)
+            setOnClickPendingIntent(R.id.widget_end, if (locked) open else punch("END"))
+        }
+        widgetManager.updateAppWidget(component, widget)
+    }
+    if (!locked && state != "OFF" && enabled(Nudge.CLOCK) && canNotify()) {
+        val message = if (state == "WORK") "Arbeitszeit läuft" else "Pause läuft"
+        manager().notify(Nudge.CLOCK.notificationId, notification(QUICK, Nudge.CLOCK, message)
+            .addAction(0, action.text, punch(action.kind))
+            .addAction(0, "Feierabend", punch("END"))
+            .setOngoing(true).setShowWhen(false).build())
+    } else {
+        manager().cancel(Nudge.CLOCK.notificationId)
+    }
+    if (state != "BREAK") manager().cancel(Nudge.BREAK.notificationId)
+    if (state != "OFF") manager().cancel(Nudge.START.notificationId)
+    if (state == "OFF") manager().cancel(Nudge.END.notificationId)
+}
+
+private fun BroadcastReceiver.async(context: Context, block: suspend () -> Unit) {
+    val token = goAsync()
+    CoroutineScope(Dispatchers.IO).launch {
+        try {
+            block()
+        } catch (_: Exception) {
+            context.tell("Bitte öffne WorkLog und prüfe den Eintrag.")
+        } finally {
+            token.finish()
+        }
+    }
+}
+
+class ClockReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val kind = intent.action ?: return
+        val at = System.currentTimeMillis()
+        if (kind !in listOf("START", "PAUSE", "RESUME", "END") || context.locked()) return
+        async(context) {
+            val db = ledger(context)
+            db.clock(kind, at = at)
+            refreshClock(context, db.rows())
+        }
+    }
+}
+
+class WorkLogWidget : AppWidgetProvider() {
+    override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
+        async(context) { refreshClock(context, ledger(context).rows()) }
+    }
+}
+
+fun scheduleReminders(context: Context) {
+    scheduleUpdates(context)
+    val wm = WorkManager.getInstance(context)
+    if (Nudge.entries.any { it != Nudge.UPDATE && it != Nudge.CLOCK && context.enabled(it) }) {
+        wm.enqueueUniquePeriodicWork(POLL, ExistingPeriodicWorkPolicy.KEEP,
+            PeriodicWorkRequestBuilder<ReminderWorker>(15, TimeUnit.MINUTES).build())
+    } else wm.cancelUniqueWork(POLL)
+}
+
+class ReminderWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
+        val ctx = applicationContext
+        if (!ctx.canNotify()) return@withContext Result.success()
+        val p = prefs(ctx)
+        val now = LocalDateTime.now()
+        val today = now.toLocalDate()
+        val ms = System.currentTimeMillis()
+        val rows = ledger(ctx).rows()
+        val d = day(rows, today, ms)
+        val state = status(rows)
+        val pause = rows.active().filter { it.kind == "PAUSE" }.maxOfOrNull { it.at }
+        val yesterday = day(rows, today.minusDays(1), ms)
+        val backupDue = rows.isNotEmpty() && ms - p.getLong("lastBackup", rows.first().recorded) >= 86400000
+        val reminders = dueReminders(today, now.hour, p.getInt("noticeStart", 9), p.getInt("noticeEnd", 18),
+            state, d.net, d.target, d.credit, d.start != null, pause?.takeIf { ms - it >= 3600000 },
+            yesterday.start != null && yesterday.end == null,
+            ctx.enabled(Nudge.WARNING) && warnings(rows, today).isNotEmpty(), backupDue)
+        reminders.forEach { ctx.remind(it) }
+        Result.success()
+    }
+}
+
+@Composable
+fun ReminderPage() {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val p = prefs(ctx)
+    Panel("Mitteilungen") {
+        Text("Unter Diagnose kannst du die Android-Berechtigungen prüfen. Hintergrundmeldungen können sich im Energiesparmodus verzögern.")
+        for (type in Nudge.entries) {
+            var on by remember(type) { mutableStateOf(ctx.enabled(type)) }
+            Toggle(type.title, on) { value ->
+                on = value
+                p.edit().putBoolean(type.key, on).apply()
+                if (!on) ctx.manager().cancel(type.notificationId)
+                scheduleReminders(ctx)
+                if (type == Nudge.CLOCK) scope.launch { refreshClock(ctx, ledger(ctx).rows()) }
+            }
+        }
+        Text("Hinweise zur Ankunft und zum Verlassen kannst du unter Standorte ändern.")
+    }
+    Panel("Übliche Arbeitszeiten") {
+        var start by remember { mutableIntStateOf(p.getInt("noticeStart", 9)) }
+        var end by remember { mutableIntStateOf(p.getInt("noticeEnd", 18)) }
+        Text("An den Beginn erinnern ab $start Uhr")
+        Slider(start.toFloat(), { start = it.roundToInt().coerceAtMost(end - 1) },
+            valueRange = 0f..22f, steps = 21,
+            onValueChangeFinished = { p.edit().putInt("noticeStart", start).apply() })
+        Text("An Feierabend erinnern ab $end Uhr")
+        Slider(end.toFloat(), { end = it.roundToInt().coerceAtLeast(start + 1) },
+            valueRange = 1f..23f, steps = 21,
+            onValueChangeFinished = { p.edit().putInt("noticeEnd", end).apply() })
+        Text("Die Zeiten dienen nur der Erinnerung. Für Nachtschichten empfiehlt es sich, die beiden Hinweise auszuschalten.")
+    }
+}
