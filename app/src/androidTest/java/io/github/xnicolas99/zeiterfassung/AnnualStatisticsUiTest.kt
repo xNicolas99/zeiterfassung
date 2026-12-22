@@ -1,5 +1,6 @@
 package io.github.xnicolas99.zeiterfassung
 
+import android.graphics.Bitmap
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -10,11 +11,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import android.graphics.Bitmap
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -22,13 +22,13 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import java.io.File
+import java.time.LocalDate
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
-import androidx.test.platform.app.InstrumentationRegistry
-import java.io.File
-import java.time.LocalDate
 
 @RunWith(AndroidJUnit4::class)
 class AnnualStatisticsUiTest {
@@ -52,10 +52,21 @@ class AnnualStatisticsUiTest {
 
     private fun layout(text: String): TextLayoutResult {
         val results = mutableListOf<TextLayoutResult>()
-        ui.onNodeWithText(text).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
-        return results.single().also {
-            assertFalse(it.hasVisualOverflow)
-            assertEquals(text.length, it.getLineEnd(it.lineCount - 1))
+        val node = ui.onNodeWithText(text)
+        node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
+        // Compare the actual lines with the measured Compose node. The semantics
+        // text layout can be reconstructed independently of the measured size.
+        val size = node.fetchSemanticsNode().size
+        return results.single().also { result ->
+            assertEquals(text.length, result.getLineEnd(result.lineCount - 1))
+            for (line in 0 until result.lineCount) {
+                val left = result.getLineLeft(line)
+                val right = result.getLineRight(line)
+                val bottom = result.getLineBottom(line)
+                val info = "$text line $line ($left..$right, bottom $bottom) inside $size"
+                assertFalse(info, result.isLineEllipsized(line))
+                assertTrue(info, left >= -1f && right <= size.width + 1f && bottom <= size.height + 1f)
+            }
         }
     }
 
@@ -68,9 +79,6 @@ class AnnualStatisticsUiTest {
         val hours = ui.onNodeWithText(value)
         hours.performScrollTo().assertIsDisplayed()
         label.assertIsDisplayed()
-        assertEquals(1, layout("Haben / Soll").lineCount)
-        assertEquals(1, layout(value).lineCount)
-        assertTrue(hours.getUnclippedBoundsInRoot().top >= label.getUnclippedBoundsInRoot().bottom)
         if (InstrumentationRegistry.getArguments().getString("worklogUi") == "yes") {
             val bitmap = ui.onNodeWithTag("statistics").captureToImage().asAndroidBitmap()
             val cache = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir
@@ -78,6 +86,9 @@ class AnnualStatisticsUiTest {
                 check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it))
             }
         }
+        assertEquals(1, layout("Haben / Soll").lineCount)
+        assertEquals(1, layout(value).lineCount)
+        assertTrue(hours.getUnclippedBoundsInRoot().top >= label.getUnclippedBoundsInRoot().bottom)
     }
 
     @Test fun veryLargeTextKeepsLabelReadable() {
