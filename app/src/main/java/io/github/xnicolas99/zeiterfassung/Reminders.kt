@@ -46,8 +46,10 @@ private fun Context.openPage(nudge: Nudge, at: Long? = null): PendingIntent {
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
 }
 
-private fun Context.punch(kind: String): PendingIntent = PendingIntent.getBroadcast(
-    this, 0, Intent(this, ClockReceiver::class.java).setAction(kind), PendingIntent.FLAG_IMMUTABLE
+private fun Context.punch(kind: String, widget: Boolean): PendingIntent = PendingIntent.getBroadcast(
+    this, if (widget) 1 else 2,
+    Intent(this, ClockReceiver::class.java).setAction(kind).putExtra("widget", widget),
+    PendingIntent.FLAG_IMMUTABLE
 )
 
 private fun Context.notification(channel: String, nudge: Nudge, message: String, at: Long? = null): NotificationCompat.Builder {
@@ -103,17 +105,17 @@ fun refreshClock(context: Context, rows: List<Entry>) = with(context) {
             setTextViewText(R.id.widget_open, label)
             setOnClickPendingIntent(R.id.widget_open, open)
             setTextViewText(R.id.widget_action, if (locked) "App entsperren" else action.text)
-            setOnClickPendingIntent(R.id.widget_action, if (locked) open else punch(action.kind))
+            setOnClickPendingIntent(R.id.widget_action, if (locked) open else punch(action.kind, widget = true))
             setViewVisibility(R.id.widget_end, if (locked || state == "OFF") View.GONE else View.VISIBLE)
-            setOnClickPendingIntent(R.id.widget_end, if (locked) open else punch("END"))
+            setOnClickPendingIntent(R.id.widget_end, if (locked) open else punch("END", widget = true))
         }
         widgetManager.updateAppWidget(component, widget)
     }
     if (!locked && state != "OFF" && enabled(Nudge.CLOCK) && canNotify()) {
         val message = if (state == "WORK") "Arbeitszeit läuft" else "Pause läuft"
         manager().notify(Nudge.CLOCK.notificationId, notification(QUICK, Nudge.CLOCK, message)
-            .addAction(0, action.text, punch(action.kind))
-            .addAction(0, "Feierabend", punch("END"))
+            .addAction(0, action.text, punch(action.kind, widget = false))
+            .addAction(0, "Feierabend", punch("END", widget = false))
             .setOngoing(true).setShowWhen(false).build())
     } else {
         manager().cancel(Nudge.CLOCK.notificationId)
@@ -143,7 +145,8 @@ class ClockReceiver : BroadcastReceiver() {
         if (kind !in listOf("START", "PAUSE", "RESUME", "END") || context.locked()) return
         async(context) {
             val db = ledger(context)
-            db.clock(kind, at = at)
+            val source = if (intent.getBooleanExtra("widget", false)) "Live · Widget" else "Live · Benachrichtigung"
+            db.clock(kind, at = at, source = source)
             refreshClock(context, db.rows())
         }
     }
