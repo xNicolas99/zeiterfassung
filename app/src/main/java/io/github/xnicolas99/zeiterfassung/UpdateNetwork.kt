@@ -237,7 +237,7 @@ class UpdateCheckWorker(context: Context, params: WorkerParameters) : CoroutineW
                 val available = target != null && target.isNewer(BuildConfig.VERSION_CODE.toLong())
                 val status = when {
                     target == null -> "Bei GitHub ist keine stabile Version verfügbar."
-                    available -> "Eine neue Version ist verfügbar."
+                    available -> UPDATE_AVAILABLE_NOTICE
                     else -> "Keine neuere Version verfügbar."
                 }
                 p.edit().putString(CHECK_NOTICE, stamp(System.currentTimeMillis()) + " · " + status).apply()

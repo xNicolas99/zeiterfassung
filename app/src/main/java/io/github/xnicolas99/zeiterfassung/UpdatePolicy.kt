@@ -34,6 +34,16 @@ private fun JSONObject.positive(key: String, maximum: Long): Long {
     return getLong(key).also { require(it in 1..maximum) }
 }
 
+internal const val UPDATE_AVAILABLE_NOTICE = "Eine neue Version ist verfügbar."
+
+// 1.0.0 stored a timestamp and the rendered message across package replacements.
+internal fun updateCheckNotice(last: String?, target: VerifiedMetadata?, installedCode: Long): String? {
+    if (last == null || !last.endsWith(" · $UPDATE_AVAILABLE_NOTICE") ||
+        target == null || target.isNewer(installedCode)) return last
+    return if (target.code == installedCode) "Die zuletzt gefundene Version ist bereits installiert."
+        else "Die installierte Version ist neuer als die zuletzt gefundene Version."
+}
+
 internal class MissingManifest : IllegalArgumentException()
 
 internal fun parseRelease(json: JSONObject): PublishedRelease {

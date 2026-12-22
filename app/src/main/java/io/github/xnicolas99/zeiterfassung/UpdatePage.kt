@@ -49,7 +49,8 @@ fun UpdatePage() {
             }
         }
         p.getString(UPDATE_PAUSE_NOTICE, null)?.let { Text(it) }
-        Text(lastCheck ?: "Bei der Prüfung wird eine Verbindung zu GitHub hergestellt.")
+        Text(updateCheckNotice(lastCheck, target, BuildConfig.VERSION_CODE.toLong())
+            ?: "Bei der Prüfung wird eine Verbindung zu GitHub hergestellt.")
         if (checking) {
             LinearProgressIndicator()
             Text("Suche nach stabilen Versionen …")

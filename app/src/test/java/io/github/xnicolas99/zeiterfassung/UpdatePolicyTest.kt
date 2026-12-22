@@ -28,6 +28,15 @@ class UpdatePolicyTest {
         .put("sha256", digest).put("versionName", "1.10.0")
         .put("versionCode", 42).put("sizeBytes", 3)
 
+    @Test fun replacementDoesNotLeaveAStaleUpgradeOffer() {
+        val old = "22.12.2026 08:42:00 · Eine neue Version ist verfügbar."
+        assertEquals(old, updateCheckNotice(old, target, 41))
+        assertEquals("Die zuletzt gefundene Version ist bereits installiert.", updateCheckNotice(old, target, 42))
+        assertFalse(updateCheckNotice(old, target, 43)!!.contains(UPDATE_AVAILABLE_NOTICE))
+        assertEquals("Fehler beim Abruf", updateCheckNotice("Fehler beim Abruf", target, 42))
+        assertNull(updateCheckNotice(null, null, 42))
+    }
+
     @Test fun missingManifestHasItsOwnStatus() {
         val index = release()
         index.getJSONArray("assets").remove(0)
