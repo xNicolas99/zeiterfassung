@@ -13,8 +13,8 @@ android {
         applicationId = "io.github.xnicolas99.zeiterfassung"
         minSdk = 28
         targetSdk = 37
-        versionCode = 5
-        versionName = "1.0.1"
+        versionCode = 6
+        versionName = "1.0.2"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildTypes {
