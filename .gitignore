@@ -1,0 +1,34 @@
+# Android/Gradle
+.gradle/
+.kotlin/
+**/build/
+local.properties
+.idea/
+*.iml
+captures/
+.externalNativeBuild/
+.cxx/
+*.apk
+*.aab
+*.apks
+# Credentials and private data
+*.jks
+*.keystore
+*.p12
+*.pem
+*.key
+keystore.properties
+.env
+.env.*
+!.env.example
+secrets/
+backups/
+private-data/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+# Local OS/editor
+.DS_Store
+*.swp

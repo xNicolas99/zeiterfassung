@@ -1,0 +1,42 @@
+name: Android check (manual)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Require initialized app
+        run: |
+          test -f gradlew && test -f gradle/wrapper/gradle-wrapper.jar && test -d app || {
+            echo "::error::Implement the Android app and commit its verified wrapper before running this workflow."
+            exit 1
+          }
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Prepare Android SDK
+        run: bash scripts/setup-android.sh --accept-licenses
+      - name: Run unit tests, lint and debug build
+        run: bash scripts/check-app.sh
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: WorkLog-debug
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 7

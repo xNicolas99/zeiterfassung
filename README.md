@@ -8,7 +8,7 @@ Native Android-Anwendung zur persönlichen Arbeitszeit-, Tätigkeits- und Urlaub
 - Cloud: [Anleitung zur Codex-Umgebung](docs/CLOUD-SETUP.md)
 - Anweisungen für Coding-Agenten: [AGENTS.md](AGENTS.md)
 - APK-Veröffentlichung und In-App-Updates: [docs/RELEASES.md](docs/RELEASES.md)
-- Android-Toolchain: `bash scripts/setup-android.sh`
+- Android-Toolchain: `bash scripts/setup-android.sh --accept-licenses` (nach Zustimmung zu den SDK-Lizenzen)
 - Umgebungsdiagnose: `bash scripts/check-env.sh`
 - Build und Tests (nach Erstellung des Android-Projekts): `bash scripts/check-app.sh`
 
