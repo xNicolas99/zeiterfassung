@@ -1,4 +1,4 @@
-# Anforderungsliste und Prüfung · 1.0.0-rc.1
+# Anforderungsliste und Prüfung · 1.0.0-rc.2
 
 Diese Übersicht unterscheidet den gelieferten Funktionsumfang von der praktischen Prüfung. Der Stand ist für Tests vorgesehen. Es gibt keine Produktionsfreigabe. Die Abschnittsnummern entsprechen dem Entwicklungsauftrag.
 
@@ -21,6 +21,15 @@ Diese Übersicht unterscheidet den gelieferten Funktionsumfang von der praktisch
 | 22–23 · Updates und Release | Stabile GitHub-Releases, manuell/täglich, WLAN und Downloadoptionen, Prüfsummen, Paket- und Signaturprüfung, Sicherung vor PackageInstaller, gesperrter Tag-Workflow | Sieben JVM-Tests für den Updater und lokale Workflow-Prüfungen. End-to-End-Upgrade und Freigabe der produktiven Signierumgebung stehen aus. Reproduzierbare Versionsvorgaben, keine nachgewiesene Bitidentität auf verschiedenen Rechnern. |
 | 24 · Privatsphäre | Keine persönlichen Beispieldaten, keine Telemetrie, lokale Datenhaltung, kein Konto notwendig, getrennte Test-ID | Geheimnis- und Dateiprüfung vor Push. Die App-Datenbank ist nicht zusätzlich verschlüsselt. Automatische Updateabfrage standardmäßig aktiv. |
 | 25–27 · Lieferung | Quellcode, Tests, APK-Build, Dokumentation und vorbereiteter Release-Prozess | Siehe Ergebnisse unten. Offene Prüfungen vor einer Freigabe auf einem separaten Testgerät durchführen. |
+
+## Prüfstand für 1.0.0-rc.2
+
+RC2 verwendet die Kennung `io.github.xnicolas99.zeiterfassung.preview` und Versionscode 3. RC1 mit Code 2 bleibt daneben installierbar. Der zukünftige Produktivbuild verwendet Code 4. Die beiden Testversionen und die produktive App haben getrennte Datenbestände. Die [Anleitung für den Wechsel](../README.md) beschreibt den Umzug mit einer verschlüsselten Sicherung.
+
+- `bash scripts/check-app.sh` war erfolgreich. Alle 76 JVM-Tests bestanden. Es gab keine übersprungenen Tests. Debug-Lint meldete 0 Fehler und 63 Warnungen. Das Android-Testpaket wurde gebaut.
+- Je fünf neue Tests betreffen die Korrektur des Arbeitsbeginns, die Begrenzung und Löschung des Diagnoseprotokolls sowie die automatische Update-Pause. Der Zeitraum 08:50:01 bis 08:50:06 ergab fünf Sekunden Pause, 3.595 Sekunden Nettozeit in einer Stunde und einen laufenden Arbeitsabschnitt. Die Wiederholung derselben Meldung erzeugte keine zweite Pause.
+- Sieben weitere Tests liefen in der unten beschriebenen isolierten Robolectric-Umgebung mit API 35. Geprüft wurden der Abbruch des Beginn-Dialogs, das Ein- und Ausschalten der Diagnose mit Löschung, die Stempeluhr, das Wochenmodell, eine korrigierte Schicht samt Update-Pause in Room, die Migration und die verschlüsselte Übernahme einschließlich eines offenen Abschnitts in eine zweite Datenbank. Die Einrichtung von WorkManager in dieser Testkopie entspricht der unten dokumentierten Abweichung.
+- Die Android-Systeminstallation einschließlich des tatsächlichen Bestätigungsdialogs, das Überleben eines realen Paketwechsels und Standortmeldungen im Hintergrund auf HyperOS sind weiterhin offen. Es war kein Testgerät mit ADB verbunden. Die automatische Pause gilt für künftige In-App-Updates der produktiven Ausgabe. Die Vorabversionen prüfen ausschließlich den stabilen Versionsstand.
 
 ## Prüfstand für 1.0.0-rc.1
 
