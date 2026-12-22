@@ -77,4 +77,13 @@ done
 )
 device install "$apks/rc1.apk"
 device install "$apks/stable.apk"
+for attempt in {1..20}; do
+    if device shell dumpsys connectivity | grep 'Capabilities:.*INTERNET.*VALIDATED' >/dev/null; then
+        echo 'Android reports validated Internet access.'
+        break
+    fi
+    sleep 2
+done
+curl -fsSL --max-time 45 --retry 2 -A WorkLog-Android https://api.github.com/repos/xNicolas99/zeiterfassung/releases/latest | jq -e '.tag_name=="v1.0.0"'
+curl -fsSL --max-time 45 --retry 2 -A WorkLog-Android https://github.com/xNicolas99/zeiterfassung/releases/download/v1.0.0/update.json | jq -e '.versionCode==4'
 python3 scripts/check-public-v1.py "$out"

@@ -47,14 +47,22 @@ def verify(package, caption, status, filename):
     texts = labels(hierarchy())
     if not any(caption in t for t in texts):
         raise RuntimeError('Unexpected installed version: '+repr(texts)[:400])
-    touch('Auf Updates prüfen',True)
-    for check in range(12):
-        texts=labels(hierarchy())
-        if any(status in t for t in texts):
-            print(caption, '->',status)
-            screen(filename+'-result')
-            return
-        time.sleep(2)
+    for attempt in range(1,4):
+        touch('Auf Updates prüfen',True)
+        for check in range(12):
+            texts=labels(hierarchy())
+            if any(status in t for t in texts):
+                print(caption, '->',status, 'on attempt', attempt, flush=True)
+                screen(filename+'-result')
+                return
+            if 'Auf Updates prüfen' in texts and any('Verbindung oder Dateizugriff fehlgeschlagen' in t for t in texts):
+                print('::warning::Transient connection error on attempt',attempt, 'for', caption)
+                screen(filename+'-network-'+str(attempt))
+                time.sleep(8)
+                break
+            time.sleep(2)
+        else:
+            break
     raise RuntimeError('No expected status: '+repr(texts)[:600])
 
 try:
