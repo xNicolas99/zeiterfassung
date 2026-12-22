@@ -14,9 +14,15 @@ Arbeitszeiten, Arbeitsmodelle, Tätigkeiten, Urlaub, Notizen und Anhänge werden
 
 Wer lokal bleiben möchte, deaktiviert die Update-Prüfung und verwendet weder Onlinekarte, Adresssuche, Standortdienste noch WebDAV. Die Zeiterfassung benötigt keine dieser Funktionen. Benachrichtigungen, Hintergrundstandort und die Installationsfreigabe sind getrennte Entscheidungen. WorkLog nutzt weder Root noch eine Bedienungshilfe zum Installieren.
 
+## Technisches Diagnoseprotokoll
+
+Das Protokoll ist standardmäßig ausgeschaltet. Es enthält ausschließlich Zeitstempel und fest vorgegebene Ereignistypen. Es speichert keine Koordinaten, Ortsnamen, Buchungsinhalte, Passwörter oder rohen Fehlermeldungen. Auch technische Zeitstempel können Rückschlüsse auf den Tagesablauf zulassen. Das Protokoll ist vom Arbeitsjournal, von der privaten Spur und von den Sicherungen getrennt. Es löscht Einträge ab sieben Tagen beim nächsten Start, Lesen oder Schreiben und behält höchstens 150 Meldungen. Beim Ausschalten werden alle lokalen Diagnoseeinträge gelöscht.
+
+Der freiwillige Standorttest nutzt Google Play-Dienste und speichert nur den technischen Status. Die manuell exportierte unverschlüsselte Textdatei enthält zusätzlich App-Version und Android-API. Es gibt keinen automatischen Versand. Kopien der Datei bleiben auch nach dem Löschen des lokalen Protokolls erhalten.
+
 ## Schutz und Nachweis
 
-Das Journal und die Anhänge liegen in der Android-App-Sandbox. Sie verwenden die Speicherabsicherung des Geräts, keine zusätzliche SQLCipher-Verschlüsselung. Der optionale App-Schutz erfordert die Systemauthentifizierung und sperrt Schnellbuchungen außerhalb der App. Biometrie und Geräte-PIN hängen von Android-Version und Einrichtung ab. Die Test-APK ist debuggable. Auf einem Gerät mit autorisiertem USB-Debugging kann der App-Speicher ausgelesen werden. Private Produktivdaten gehören erst nach Abnahme in eine passend signierte, nicht debuggable Ausgabe.
+Das Journal und die Anhänge liegen in der Android-App-Sandbox. Sie verwenden die Speicherabsicherung des Geräts, keine zusätzliche SQLCipher-Verschlüsselung. Der optionale App-Schutz erfordert die Systemauthentifizierung und sperrt Schnellbuchungen außerhalb der App. Biometrie und Geräte-PIN hängen von Android-Version und Einrichtung ab. Lokale Debug-Builds erlauben den Zugriff über autorisiertes USB-Debugging. Bei den veröffentlichten Vorabversionen ist das Debugging abgeschaltet. Private Produktivdaten gehören erst nach Abnahme in eine passend signierte, nicht debuggable Ausgabe.
 
 Storno oder Änderung entfernt frühere Fassungen nicht. Das gilt auch für Standortereignisse, Anhänge und versehentlich eingegebene Freitexte. Nur eigene zulässige Daten eintragen. Private Standortspuren werden separat befristet gespeichert. Ein bewusst aufbewahrtes Original eines Imports kann auch private Bewegungen enthalten und ist Teil der vollständigen Sicherung. Berichte und signierte ZIP-Dateien sind unverschlüsselt. Empfänger und Auswahl vor der Weitergabe prüfen. Weitere Hinweise zu [Standortdaten](STANDORTE.md) und [Sicherungen](DATEN.md).
 

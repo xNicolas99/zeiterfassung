@@ -2,10 +2,17 @@
 
 ## Einrichtung auf dem Gerät
 
-1. Unter **Standorte** einen Arbeitsort mit Bezeichnung und Radius anlegen. Vorgabe sind 125 Meter. Koordinaten lassen sich ohne Netz und ohne Standortrecht eintragen. Unternehmen und Art des Orts sind optional.
+1. Unter **Optionen → Arbeitsorte & Import** einen Arbeitsort mit Bezeichnung und Radius anlegen. Vorgabe sind 125 Meter. Koordinaten lassen sich ohne Netz und ohne Standortrecht eintragen. Unternehmen und Art des Orts sind optional.
 2. Für den aktuellen Standort den genauen Standort erlauben. Für die automatische Erkennung und für die optionale private Spur zusätzlich den Hintergrundzugriff erlauben. Ab Android 11 erfolgt dieser Schritt in den App-Berechtigungen über **Standort → Immer zulassen**. WorkLog fordert die Freigabe erst nach Betätigung der jeweiligen Schaltfläche an.
 3. **Arbeitsorte automatisch erkennen** aktivieren. Benachrichtigungen erlauben und Hinweise für Ankunft und Verlassen einzeln einstellen. Unter HyperOS gegebenenfalls den automatischen Start und die Hintergrundausführung erlauben. Die Bezeichnungen hängen von der installierten Version ab.
 4. Den Eintrag zur letzten Registrierung prüfen. Bei deaktiviertem Gerätestandort, einem Neustart von Google Play-Diensten oder verweigerter Freigabe die Ursache beheben und **Registrierung erneuern** wählen. WorkLog stößt die Registrierung auch beim Öffnen, nach dem Gerätestart und nach einer Aktualisierung an.
+
+## Fehlersuche mit dem Diagnoseprotokoll
+
+1. **Optionen → Diagnoseprotokoll** öffnen und das lokale Protokoll einschalten. **Standort einmal testen** fragt bei bereits erteilter Berechtigung einen aktuellen Messwert ab. Ein erfolgreicher Test im Vordergrund allein belegt keine funktionierende Hintergrundüberwachung.
+2. Unter **Arbeitsorte & Import** mindestens einen aktiven Arbeitsort einrichten, die Erkennung einschalten und **Registrierung erneuern** wählen. Bei blockierten Benachrichtigungen auch den Android-Kanal „Ankunft und Abfahrt“ prüfen.
+3. Das Gebiet betreten, mehrere Minuten bleiben und verlassen. Zurück im Protokoll **Standort** auswählen und **Aktualisieren** antippen. Die Meldungen unterscheiden fehlende Berechtigungen, Probleme mit Google Play-Diensten, ungenaue, doppelte oder verspätete Signale und den Versand eines Hinweises an Android. Ein an Android übergebener Hinweis ist keine Garantie für eine sichtbare Meldung. Signale, die das Gerät nie liefert, kann WorkLog nicht nachträglich protokollieren.
+4. Bei Bedarf **Auswahl als TXT speichern**. Der Export enthält alle Meldungen des gewählten Bereichs, auch eingeklappte. Er ist unverschlüsselt. Zeitpunkte in der Datei sind in UTC angegeben, die Anzeige verwendet Ortszeit. Vor dem Teilen prüfen. Das Protokoll anschließend abschalten. Vorhandene Exportdateien bei Bedarf separat löschen.
 
 ## Was ein Ereignis aussagt
 
