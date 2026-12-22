@@ -14,6 +14,7 @@ import warnings
 REPO = "xNicolas99/zeiterfassung"
 OWNER_ID = 61602869
 API = "repos/" + REPO
+FORK_APPROVAL = API + "/actions/permissions/fork-pr-contributor-approval"
 ENV_NAME = "worklog-production"
 ENV = API + "/environments/" + ENV_NAME
 CERT = "10b3573fc8693d447990ad21c5febf3d5ae41128f50b822c1b22f63bc60e6c58"
@@ -93,6 +94,17 @@ def check_workflow():
             "Der geprüfte Workflow muss mit dem auf main übereinstimmen.")
 
 
+def protect_fork_workflows(create=False):
+    policy = {"approval_policy": "all_external_contributors"}
+    if api(FORK_APPROVAL)["approval_policy"] == policy["approval_policy"]:
+        return
+    require(create, "Für externe Fork-Workflows fehlt die Freigabepflicht.")
+    print("Aktiviere die Freigabepflicht für Workflows aller externen Fork-Beiträge.")
+    api(FORK_APPROVAL, "PUT", policy)
+    require(api(FORK_APPROVAL)["approval_policy"] == policy["approval_policy"],
+            "GitHub hat die Freigabepflicht für externe Fork-Workflows nicht bestätigt.")
+
+
 def protect_tags(create=True):
     existing = api(API + "/rulesets?per_page=100")
     require(len(existing) < 100, "Zu viele Regelsätze für eine eindeutige Prüfung.")
@@ -139,6 +151,7 @@ def configure(path, resume=False):
     active = enabled()
     check_workflow()
     if active:
+        protect_fork_workflows()
         protect_tags(create=False)
         check_environment()
         require(installed() == SECRETS, "Die Freigabe ist aktiv, aber Secrets fehlen. Keine Änderungen.")
@@ -150,6 +163,7 @@ def configure(path, resume=False):
         password = getpass.getpass("Passwort der bestehenden WorkLog.p12 (verdeckt): ")
     encoded = check_store(path, password)
     print("Zertifikat bestätigt. Richte Schutz für Release-Tags und Umgebung ein.")
+    protect_fork_workflows(create=True)
     protect_tags()
     check_environment(create=True)
     require(not installed() or resume, "Schon Secrets vorhanden. Nach Prüfung ggf. mit --resume fortsetzen.")
@@ -161,6 +175,7 @@ def configure(path, resume=False):
         gh("secret", "set", name, "--env", ENV_NAME, "--repo", REPO, data=value)
     require(installed() == SECRETS, "GitHub hat die Signatur-Secrets nicht bestätigt.")
     check_environment()
+    protect_fork_workflows()
     protect_tags(create=False)
     check_workflow()
     gh("variable", "set", SWITCH, "--repo", REPO, "--body", "true")

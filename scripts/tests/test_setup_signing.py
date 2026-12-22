@@ -13,6 +13,7 @@ spec.loader.exec_module(setup)
 
 class SetupTest(unittest.TestCase):
     def setUp(self):
+        self.fork_policy = "all_external_contributors"
         self.rules = []
         self.environment = False
         self.policies = []
@@ -45,6 +46,11 @@ class SetupTest(unittest.TestCase):
         if data:
             self.events.append(path)
             body = json.loads(data)
+            if path == setup.FORK_APPROVAL:
+                self.assertEqual(args[2:4], ("--method", "PUT"))
+                self.assertEqual(body, {"approval_policy": "all_external_contributors"})
+                self.fork_policy = body["approval_policy"]
+                return b""
             if path == setup.API + "/rulesets":
                 self.rules.append(dict(**body, id=1))
                 return json.dumps(self.rules[0])
@@ -64,6 +70,7 @@ class SetupTest(unittest.TestCase):
 
         return json.dumps({
             "user": {"id": setup.OWNER_ID},
+            setup.FORK_APPROVAL: {"approval_policy": self.fork_policy},
             setup.API: {"owner": {"id": setup.OWNER_ID}, "id": 1506614868, "permissions": {"admin": True}},
             setup.API + "/actions/variables": page("variables", switches),
             setup.API + "/contents/.github/workflows/release.yml": {"content": base64.b64encode(self.workflow).decode()},
@@ -136,3 +143,14 @@ class SetupTest(unittest.TestCase):
                 setup.configure(None)
         self.assertEqual(self.secrets, {"ANDROID_KEYSTORE_B64"})
         self.assertFalse(self.enabled)
+
+    def test_external_fork_approval_is_enabled_before_uploading_secrets(self):
+        self.fork_policy = "first_time_contributors"
+        setup.configure(None)
+        self.assertEqual(self.fork_policy, "all_external_contributors")
+        self.assertLess(self.events.index(setup.FORK_APPROVAL), self.events.index("ANDROID_KEYSTORE_B64"))
+        self.events.clear()
+        self.fork_policy = "first_time_contributors"
+        with self.assertRaisesRegex(RuntimeError, "Freigabepflicht"):
+            setup.configure(None)
+        self.assertFalse(self.events)
