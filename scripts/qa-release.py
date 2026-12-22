@@ -256,16 +256,173 @@ def backup():
     for i in range(3):
         swipe()
         shot('backup-'+str(i))
+def payout():
+    settings('Zeitkonto & Überträge','account-start')
+    press('Übertrag')
+    press('Auszahlung')
+    edit('2')
+    edit('Beispiel',1)
+    shot('payout-before')
+    rotate(1)
+    shot('payout-landscape')
+    rotate(0)
+    shot('payout-after')
+    press('Buchen',4)
+    pause(1.7)
+    shot('payout-booked')
+    swipe()
+    shot('payout-bottom')
+def seven():
+    settings('Wochenstunden*','model')
+    edit('38',clear=True)
+    for i in [5,6]:
+        boxes=[n for n in tree() if n.get('class').endswith('CheckBox')]
+        click_node(boxes[i])
+    shot('all-days')
+    press('Arbeitszeitmodell speichern',4);pause(2)
+    open_app()
+    settings('Wochenstunden*','model-again')
+    swipe()
+    shot('model-preview')
+    swipe()
+    shot('model-preview-bottom')
+def picker(match):
+    for i in range(3):
+        path='/sdcard/qa-tree.xml'
+        if 'dumped to' not in sh('uiautomator','dump',path): continue
+        root=ET.fromstring(adb('exec-out','cat',path))
+        for n in root.iter('node'):
+            if n.get('package') in ('com.android.documentsui','com.google.android.documentsui') and match((n.get('text') or '').lower()):
+                click_node(n)
+                pause(3.2)
+                return
+        pause(1)
+    raise RuntimeError('No matching picker action')
+def save_doc():
+    picker(lambda s:s in ('save','speichern'))
+def secret(value,idx=0):
+    arr=[n for n in tree() if n.get('class').endswith('EditText')]
+    click_node(arr[idx])
+    try: sh('input','text',value)
+    except Exception: raise RuntimeError('Input failed') from None
+    pause(1.6)
+    if 'mInputShown=true' in sh('dumpsys','input_method'): key(4)
+def adjust_reminders():
+    settings('Erinnerungen','reminders-rc')
+    swipe()
+    for _ in range(3):
+        controls=[n for n in tree() if n.get('class').endswith('SeekBar')]
+        if len(controls)>=2:
+            for n,x in zip(controls,[.24,.66]):
+                l,t,r,b=bounds(n)
+                tap(l+(r-l)*x,(t+b)/2)
+            shot('reminders-changed')
+            return
+        swipe()
+def transfer():
+    global pkg
+    import secrets
+    pw=secrets.token_hex(10)
+    base=pkg
+    pkg=base+'.debug'
+    try:
+        sh('am','start','-W','-n',pkg+'/'+base+'.MainActivity');pause(3)
+        press('Arbeit beginnen',3)
+        pause(1.3)
+        shot('rc-start')
+        try: adjust_reminders()
+        except Exception: pass
+        settings('Sicherung & Wiederherstellung','rc-backup',5)
+        secret(pw);secret(pw,1)
+        press('Sichern und Kopie speichern',4);pause(4)
+        shot('picker',False)
+        save_doc()
+        shot('saved-copy')
+    finally:
+        pkg=base
+    open_app()
+    settings('Sicherung & Wiederherstellung','stable-empty',5)
+    secret(pw)
+    press('Sicherungsdatei prüfen',4);pause(2)
+    shot('read-picker',False)
+    picker(lambda s:s.startswith('worklog-') or s.endswith('.wlb'))
+    shot('preview')
+    press('Wiederherstellung bestätigen',4);pause(4)
+    shot('restored')
+    open_app();shot('running')
+    settings('Erinnerungen','reminders-stable',5)
+    swipe()
+    shot('reminders-new')
+def csv():
+    press('Export')
+    press('Tageswerte · CSV',3)
+    view('Jahr','csv-year',3)
+    press('CSV speichern',4);pause(2)
+    shot('csv-picker',False)
+    save_doc()
+    shot('csv-saved')
+    event('csv',files=sh('ls','-l','/sdcard/Download/'))
+def open_pdf():
+    press('Export')
+    press('PDF speichern',5);pause(2)
+    shot('pdf-picker',False)
+    save_doc()
+    shot('pdf-saved')
+    event('pdf',files=sh('ls','-l','/sdcard/Download/'))
+def scaled():
+    press('Kalender');shot('calendar')
+    tap(.89*width,.27*height)
+    shot('calendar-far-right')
+    press('Statistik');shot('statistics')
+    press('Heute')
+    press('Arbeit beginnen',4);pause(1.2)
+    shot('working')
+    press('Arbeitsbeginn ändern',4)
+    shot('correct')
+    sh('input','swipe',width//2,int(height*.62),width//2,int(height*.31),420);pause()
+    shot('correct-scrolled')
+def keyboard():
+    rotate(1)
+    press('Optionen');press('Wochenstunden*',4)
+    for _ in range(6):
+        fields=[n for n in tree() if n.get('class').endswith('EditText') and bounds(n)[3]-bounds(n)[1]>18]
+        if fields:
+            shot('horizontal-field')
+            click_node(fields[0]);pause(1)
+            shot('horizontal-keyboard')
+            return
+        sh('input','swipe',width//2,int(height*.58),width//2,int(height*.31),410);pause()
+    shot('horizontal-stopped')
+def zoom():
+    sh('wm','size','720x1280');sh('wm','density',360)
+    sh('settings','put','system','font_scale','1.5');pause(2)
+    open_app()
+    press('Kalender');shot('calendar-zoom')
+    labels=[n for n in tree() if bounds(n)[0]>580 and bounds(n)[1]>250 and bounds(n)[1]<300 and n.get('clickable')=='true']
+    if labels:
+        click_node(labels[0])
+        shot('calendar-zoom-after-tap')
+    press('Woche');shot('week-zoom')
+    press('Heute')
+    press('Arbeitsbeginn nachtragen',4)
+    shot('begin-zoom')
+    sh('input','swipe',360,772,360,337,420);pause()
+    shot('begin-zoom-scrolled')
 origin=time.monotonic()
 w,h=(720,1280) if case=='compact' else (1080,2400)
 width,height=w,h
+if case in ('balance','details','transfer'):
+    sh('wm','density',320)
+    pause(1.7)
 if case=='compact':
     sh('wm','size','720x1280');sh('wm','density',360)
     sh('settings','put','system','font_scale','1.5')
     sh('cmd','uimode','night','yes')
     pause(2)
 event('configuration',case=case,size=sh('wm','size'),density=sh('wm','density'),font=sh('settings','get','system','font_scale'))
-runs={'clock':[run_clock,calendar,timeline,report],
+runs={'balance':[payout,seven,model], 'transfer':[transfer], 'details':[csv,open_pdf,vacation,report],
+      'zoom':[scaled,zoom,keyboard],
+      'clock':[run_clock,calendar,timeline,report],
       'compact':[compact,landscape,lambda:settings('Wochenstunden*','small-hours'),lambda:settings('Urlaub','small-vacation'),lambda:view('Export','small-export')],
       'forms':[note,task,model,vacation,show_export],
       'navigation':[options,setup,location,backup]}

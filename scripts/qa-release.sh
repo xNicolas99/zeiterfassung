@@ -71,4 +71,9 @@ for setting in window_animation_scale transition_animation_scale animator_durati
     device shell settings put global "$setting" 0
 done
 device install "$apks/WorkLog.apk"
+if [[ "$AUDIT_CASE" == transfer ]]; then
+    curl -fsSL --retry 2 --proto '=https' --proto-redir '=https' https://github.com/xNicolas99/zeiterfassung/releases/download/v1.0.0-rc.1/WorkLog-v1.0.0-rc.1.apk -o "$tmp/rc.apk"
+    echo "9f9cf8a3a635befe37cece2639819cc2d766b495b3469dd6b4a0c4772c551d2a  $tmp/rc.apk" | sha256sum --check
+    device install "$tmp/rc.apk"
+fi
 python3 -u scripts/qa-release.py "$out" "$AUDIT_CASE"
