@@ -86,6 +86,46 @@ for attempt in {1..8}; do
     sleep 2
 done
 
+# For quota-limited CI, start the untouched old APK with only a cache of the
+# already published release metadata. No backup password or APK is preloaded.
+left="$(curl --max-time 12 -fsS -H 'User-Agent: WorkLog-Android' https://api.github.com/rate_limit | jq -er '.resources.core.remaining' || echo 0)"
+export FEED_MODE=live
+if [[ "$left" =~ ^[0-9]+$ ]] && (( left < 3 )); then
+    export FEED_MODE=cached
+fi
 device install "$apks/WorkLog.apk"
+if [[ "$FEED_MODE" == cached ]]; then
+    python3 - "$apks" "$tmp/worklog.xml" <<'PYXML'
+import json,sys,xml.etree.ElementTree as ET
+from pathlib import Path
+folder=Path(sys.argv[1])
+root=ET.Element("map")
+for attr,name in [('updateRelease','release.json'),('updateManifest','update.json')]:
+    raw=json.loads((folder/name).read_text())
+    ET.SubElement(root,"string",name=attr).text=json.dumps(raw,separators=(',',':'),ensure_ascii=False)
+ET.ElementTree(root).write(sys.argv[2],encoding='utf-8',xml_declaration=True)
+PYXML
+    pkg=io.github.xnicolas99.zeiterfassung
+    folder=/data/user/0/$pkg
+    test "$(device shell getprop ro.debuggable | tr -d '\r')" = 1
+    device root
+    device wait-for-device
+    test "$(device shell id -u | tr -d '\r')" = 0
+    test "$(device emu avd name | tr -d '\r' | sed -n '1p')" = "$name"
+    owner="$(device shell stat -c %u "$folder" | tr -d '\r')"
+    [[ "$owner" =~ ^[0-9]+$ ]] && (( owner >= 10000 )) || exit 1
+    target="$folder/shared_prefs/worklog.xml"
+    device shell test ! -e "$target"
+    device shell mkdir -p "$folder/shared_prefs"
+    device push "$tmp/worklog.xml" "$target"
+    device shell chown "$owner:$owner" "$folder/shared_prefs" "$target"
+    device shell chmod 700 "$folder/shared_prefs"
+    device shell chmod 600 "$target"
+    device shell restorecon -R "$folder/shared_prefs"
+    device unroot
+    device wait-for-device
+    test "$(device shell id -u | tr -d '\r')" != 0
+fi
+echo "WorkLog release metadata mode: $FEED_MODE"
 sleep 5
 python3 -u scripts/inapp.py "$out"

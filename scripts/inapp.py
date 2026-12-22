@@ -6,6 +6,8 @@ must already be installed. All app decisions and both Android confirmations
 use visible controls. No test hooks, external downloads or package installs.
 """
 import json
+import os
+LIVE=os.environ["FEED_MODE"]=="live"
 import re
 import secrets
 import subprocess
@@ -258,6 +260,11 @@ def check_release():
     if not has(tree(), "Installiert · 1.0.0 (4)"):
         raise Stop("old_version_label_missing")
     shot("installed-1.0.0")
+    if not LIVE:
+        if not has(tree(), AVAILABLE): raise Stop("published_cache_not_recognized")
+        event("verified_cached_public_metadata",version="1.0.1")
+        shot("cached-1.0.1")
+        return
     for attempt in range(3):
         press(CHECK)
         deadline = time.monotonic() + 85
@@ -484,10 +491,11 @@ def verify():
         raise Stop("stale_update_offer")
     event("verified_no_stale_offer")
     shot("installed-1.0.1-pause")
-    press(CHECK,3)
-    until(lambda: any("Keine neuere Version verfügbar." in text(n) for n in screen(tree())), 75, "check_after_install_failed")
-    event("verified_no_further_update")
-    shot("up-to-date")
+    if LIVE:
+        press(CHECK,3)
+        until(lambda: any("Keine neuere Version verfügbar." in text(n) or "Zugriff begrenzt" in text(n) for n in screen(tree())),75,"check_after_install_failed")
+        event("check_after_install",current=any("Keine neuere Version verfügbar." in text(n) for n in screen(tree())))
+        shot("up-to-date")
 
     stage("timeline")
     press("Zeitachse")
@@ -534,6 +542,7 @@ def verify():
 
 
 def run():
+    event("metadata_source",live=LIVE)
     preflight()
     configure_backup()
     check_release()

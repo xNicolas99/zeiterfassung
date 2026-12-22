@@ -7,7 +7,7 @@ jobs:
   public-update:
     if: github.repository == 'xNicolas99/zeiterfassung' && github.actor == 'xNicolas99' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/release/offline-v1.0.1'
     runs-on: ubuntu-24.04
-    timeout-minutes: 78
+    timeout-minutes: 18
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -40,18 +40,15 @@ jobs:
           mkdir "$RUNNER_TEMP/old"
           curl --retry 2 --connect-timeout 15 --max-time 100 -fsSL --proto '=https' --proto-redir '=https' https://github.com/xNicolas99/zeiterfassung/releases/download/v1.0.0/WorkLog.apk -o "$RUNNER_TEMP/old/WorkLog.apk"
 
-      - name: Check public GitHub rate window before starting the AVD
+      - name: Prepare an authenticated copy of the published metadata for offline Android tests
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          rate="$(curl --max-time 20 -fsS -H 'User-Agent: WorkLog-Android' https://api.github.com/rate_limit)"
-          left="$(jq -er '.resources.core.remaining' <<< "$rate")"
-          reset="$(jq -er '.resources.core.reset' <<< "$rate")"
-          echo "Public requests remaining: $left"
-          if [[ "$left" == 0 ]]; then
-              seconds=$((reset - $(date +%s) + 3))
-              echo "Waiting for GitHub's published rate reset in $seconds seconds"
-              if (( seconds > 0 && seconds <= 3610 )); then sleep "$seconds"; fi
-          fi
+          gh api "repos/xNicolas99/zeiterfassung/releases/latest" > "$RUNNER_TEMP/old/release.json"
+          jq -e '.tag_name=="v1.0.1" and .prerelease==false and .draft==false' "$RUNNER_TEMP/old/release.json"
+          curl -fsSL --retry 2 --max-time 50 --proto '=https' --proto-redir '=https' https://github.com/xNicolas99/zeiterfassung/releases/download/v1.0.1/update.json -o "$RUNNER_TEMP/old/update.json"
+          echo "128ef5d58081d662faaee6a630d0b43d40d4b612dbc7753dde6038af402f4acd  $RUNNER_TEMP/old/update.json" | sha256sum --check
       - name: Install via WorkLog and Android confirmation
         run: bash scripts/android-probe.sh "$RUNNER_TEMP/old" "$RUNNER_TEMP/qa"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
