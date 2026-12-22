@@ -1,4 +1,4 @@
-name: WorkLog v1.0.1 · verify
+name: WorkLog v1.0.1 · draft
 on:
   workflow_dispatch:
     inputs:
@@ -9,13 +9,13 @@ on:
 permissions:
   contents: read
 jobs:
-  verify:
+  stage:
     if: github.repository == 'xNicolas99/zeiterfassung' && github.actor == 'xNicolas99' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/release/offline-v1.0.1'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       actions: read
-      contents: read
+      contents: write
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -50,58 +50,28 @@ jobs:
             --arg sha "$(cut -d' ' -f1 WorkLog.apk.sha256)" \
             '{schemaVersion:1,applicationId:"io.github.xnicolas99.zeiterfassung",
               versionCode:$code,versionName:$name,apkAsset:"WorkLog.apk",sha256:$sha,sizeBytes:$size}' > update.json
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: WorkLog-v101
-          path: WorkLog.apk
-          if-no-files-found: error
-          retention-days: 1
-  regression:
-    needs: verify
-    strategy:
-      fail-fast: false
-      matrix:
-        scenario: [compact, running]
-    env:
-      AUDIT_CASE: ${{ matrix.scenario }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with:
-          distribution: temurin
-          java-version: '17'
-      - name: Prepare disposable GitHub runner
-        if: runner.environment == 'github-hosted'
-        shell: bash
+      - name: Verify the stable feed and create the reviewed draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          test -c /dev/kvm
-          if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then
-            sudo chgrp "$(id -gn)" /dev/kvm
-            sudo chmod g+rw /dev/kvm
-          fi
-          sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
-          if [[ ! -x "$sdk/sdkmanager" || ! -x "$sdk/avdmanager" ]]; then
-            bash scripts/setup-android.sh --accept-licenses
-            source scripts/android-env.sh
-            sdk="$(dirname "$WORKLOG_SDKMANAGER")"
-          fi
-          echo "$sdk" >> "$GITHUB_PATH"
-          "$sdk/sdkmanager" --sdk_root="$ANDROID_HOME" 'platform-tools' 'emulator' 'system-images;android-35;google_apis;x86_64'
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          name: WorkLog-v101
-          path: ${{ runner.temp }}/candidate
-      - name: Exercise signed WorkLog v1.0.1 on Android 15
-        run: bash scripts/android-probe.sh "$RUNNER_TEMP/old" "$RUNNER_TEMP/qa" "$RUNNER_TEMP/candidate/WorkLog.apk"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        with:
-          name: result-${{ matrix.scenario }}
-          path: ${{ runner.temp }}/qa/
-          if-no-files-found: warn
-          retention-days: 7
+          test "$(gh api "repos/$GH_REPO/commits/v1.0.1" --jq .sha)" = 'c0618bc494d7ae7f990d59bb2f51b37ac37ad7b0'
+          test "$(gh api "repos/$GH_REPO/commits/main" --jq .sha)" = 'd06c95eeb3065a4c17912325fb11f3d5590d8759'
+          gh api --paginate "repos/$GH_REPO/releases?per_page=100" | jq -se 'add | (all(.[]; .tag_name!="v1.0.1") and ([.[] | select((.prerelease or .draft) | not) | .tag_name] == ["v1.0.0"]))'
+          curl -fsSL --proto '=https' --proto-redir '=https' https://github.com/xNicolas99/zeiterfassung/releases/download/v1.0.0/update.json | jq -e '.versionCode == 4 and .applicationId == "io.github.xnicolas99.zeiterfassung"'
+          cat > notes.md <<'END'
+          WorkLog 1.0.1 verbessert das Zeitkonto, die Bedienung auf kleinen Bildschirmen und die Sicherung.
+
+          • Beim Drehen bleiben Auszahlungen, Wochenstunden und Notizentwürfe erhalten.
+          • Kalender, Statistik und Export übernehmen den gewählten Zeitraum. Laufende Zeiten aktualisieren sich.
+          • Schichten über Mitternacht, Freizeitausgleich, Uhrzeitänderungen und der Wechsel von Arbeitsorten werden genauer berücksichtigt.
+          • Neue Sicherungen enthalten die Erinnerungszeiten. Defekte Anhänge lassen sich mit einer geprüften Sicherung reparieren.
+
+          Für das Update von 1.0.0 unter Optionen → Sicherung & Wiederherstellung ein Passwort für automatische Sicherungen speichern. Dann hier „Update herunterladen“ und „Installation vorbereiten“ wählen und den Android-Dialog bestätigen. Die laufende Buchung bleibt erhalten.
+
+          Beim Wechsel aus RC1 oder RC2 zuerst eine verschlüsselte Sicherung erstellen. Die stabile WorkLog.apk separat installieren und die Sicherung dort einlesen. Die Testversion bis zur Kontrolle der Daten behalten.
+          END
+          gh release create v1.0.1 --draft --verify-tag --title 'WorkLog v1.0.1' --notes-file notes.md WorkLog.apk WorkLog.apk.sha256 update.json
+          gh release view v1.0.1 --json assets,isDraft,isPrerelease |
+            jq -e '.isDraft and (.isPrerelease|not) and (([.assets[].name]|sort)==["WorkLog.apk","WorkLog.apk.sha256","update.json"])'
