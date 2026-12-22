@@ -64,6 +64,7 @@ fun BackupPage(rows: List<Entry>) {
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
+                diagnose(context, DiagnosticEvent.BACKUP_FAILED)
                 result = failure
                 context.tell(result)
             } finally {

@@ -74,8 +74,12 @@ fun ManualPage(rows: List<Entry>, date: LocalDate, back: () -> Unit) {
 private fun Entry.title() = when (kind) {
     "START" -> "Arbeitsbeginn"
     "END" -> "Feierabend"
-    "PAUSE" -> if (str("mode") == "Arbeitsunterbrechung") str("mode") else "Pausenbeginn"
-    "RESUME" -> "Weiterarbeit"
+    "PAUSE" -> when (str("mode")) {
+        "Update-Pause" -> "Update-Pause beginnt"
+        "Arbeitsunterbrechung" -> "Arbeitsunterbrechung"
+        else -> "Pausenbeginn"
+    }
+    "RESUME" -> if (str("mode") == "Update-Pause") "Update-Pause endet" else "Weiterarbeit"
     "TASK" -> "Tätigkeit · " + str("project").ifBlank { str("category") }
     "GEO" -> when (str("event")) { "ENTER" -> "Ankunft"; "EXIT" -> "Verlassen"; else -> "Aufenthalt" } + " · geschätzt"
     "TIME" -> "Systemzeit oder Zeitzone geändert"
@@ -158,7 +162,9 @@ fun TimelinePage(rows: List<Entry>, date: LocalDate, choose: (LocalDate) -> Unit
                         if (event.kind == "GEO") MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.primary,CircleShape))
                     Column(Modifier.weight(1f)) {
                         Text(event.title(),fontWeight = FontWeight.Bold)
-                        val detail = listOf("mode","place","company","text","name").map { event.str(it) }.filter { it.isNotBlank() }
+                        val detail = listOf("mode","place","company","text","name")
+                            .filterNot { it == "mode" && event.str(it) == "Update-Pause" }
+                            .map { event.str(it) }.filter { it.isNotBlank() }
                         if (detail.isNotEmpty()) Text(detail.joinToString(" · "))
                         if (event.kind == "TASK") Hint(if (event.num("end") == 0L) "Läuft" else "Bis ${stamp(event.num("end"))}")
                         Hint("${event.source} · ${event.zone}\nErfasst ${stamp(event.recorded)}")

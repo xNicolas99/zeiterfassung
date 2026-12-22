@@ -62,6 +62,15 @@ internal fun GeoMap(pins: List<Pin>, onPick: ((Double, Double) -> Unit)? = null)
                     else -> Unit
                 }
             }
+            // The callback text may include a URL. Record a fixed label once per open map.
+            var reported = false
+            val failure = MapView.OnDidFailLoadingMapListener { _ ->
+                if (!reported) {
+                    reported = true
+                    diagnose(ctx, DiagnosticEvent.GEO_MAP_FAILED)
+                }
+            }
+            mapView.addOnDidFailLoadingMapListener(failure)
             owner.lifecycle.addObserver(observer)
             mapView.getMapAsync { map ->
                 map.setStyle("https://tiles.openfreemap.org/styles/liberty")
@@ -71,6 +80,7 @@ internal fun GeoMap(pins: List<Pin>, onPick: ((Double, Double) -> Unit)? = null)
                 }
             }
             onDispose {
+                mapView.removeOnDidFailLoadingMapListener(failure)
                 owner.lifecycle.removeObserver(observer)
                 if (owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) mapView.onPause()
                 if (owner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) mapView.onStop()
@@ -101,6 +111,7 @@ internal fun GeoMap(pins: List<Pin>, onPick: ((Double, Double) -> Unit)? = null)
         }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
         if (onPick != null) Text("Durch Tippen in die Karte übernimmst du die Koordinaten.")
     } else {
+        LaunchedEffect(Unit) { diagnose(ctx, DiagnosticEvent.GEO_MAP_FAILED) }
         Text("Kartenansicht auf diesem Gerät nicht verfügbar.")
     }
     Action("Karte schließen") { opened = false }

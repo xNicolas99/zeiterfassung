@@ -131,6 +131,7 @@ private fun BroadcastReceiver.async(context: Context, block: suspend () -> Unit)
         try {
             block()
         } catch (_: Exception) {
+            diagnose(context, DiagnosticEvent.CLOCK_FAILED)
             context.tell("Bitte öffne WorkLog und prüfe den Eintrag.")
         } finally {
             token.finish()

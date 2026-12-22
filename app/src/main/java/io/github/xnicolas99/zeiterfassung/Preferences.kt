@@ -66,6 +66,7 @@ fun SettingsPage(rows: List<Entry>,go: (String) -> Unit,theme: String,change: (S
         Choice("Darstellung",theme,listOf("System","Hell","Dunkel"),change)
         Link("Einrichtung & HyperOS",Icons.Rounded.PhoneAndroid) { go("Diagnose") }
         Link("Updates",Icons.Rounded.SystemUpdate) { go("Updates") }
+        Link("Diagnoseprotokoll", Icons.Rounded.BugReport) { go("Diagnoseprotokoll") }
     }
 }
 
@@ -303,6 +304,7 @@ fun Diagnostics(rows: List<Entry>, go: (String) -> Unit) {
             }
             Action("Orte und Berechtigungen") { go("Standorte") }
             Action("Erinnerungen auswählen") { go("Erinnerungen") }
+            Link("Diagnoseprotokoll", Icons.Rounded.BugReport) { go("Diagnoseprotokoll") }
         }
     }
     Panel("3  ·  Xiaomi HyperOS") {

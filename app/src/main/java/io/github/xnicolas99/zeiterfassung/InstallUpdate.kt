@@ -15,13 +15,18 @@ import kotlinx.coroutines.sync.withLock
 
 private val installationMutex = Mutex()
 
-private fun Context.recordInstallStatus(text: String) {
+private fun Context.recordInstallStatus(text: String, event: DiagnosticEvent? = null) {
     prefs(this).edit().putString(DOWNLOAD_NOTICE, text).apply()
+    if (event != null) diagnose(this, event)
 }
 
 // PackageInstaller supplies EXTRA_STATUS and, when needed, the system's confirmation screen.
-private fun Context.installCallback(session: Int): PendingIntent {
+private const val SESSION = "worklog.session"
+private const val TARGET = "worklog.target"
+
+private fun Context.installCallback(session: Int, code: Long): PendingIntent {
     val result = Intent(this, InstallResultActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        .putExtra(SESSION, session).putExtra(TARGET, code)
     val mutable = if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
     val options = ActivityOptions.makeBasic()
     if (Build.VERSION.SDK_INT >= 36) {
@@ -59,14 +64,18 @@ internal suspend fun installUpdate(ctx: Context, target: VerifiedMetadata) = wit
                 }
                 currentCoroutineContext().ensureActive()
                 if (!prepareUpdateBackup(ctx)) {
-                    ctx.recordInstallStatus("Sicherung fehlgeschlagen. Prüfe freien Speicher und das gespeicherte Passwort unter Sicherung.")
+                    currentCoroutineContext().ensureActive()
+                    ctx.recordInstallStatus(
+                        "Sicherung fehlgeschlagen. Prüfe freien Speicher und das gespeicherte Passwort unter Sicherung.",
+                        DiagnosticEvent.UPDATE_INSTALL_FAILED
+                    )
                     installer.abandonSession(id)
                     return@withLock
                 }
                 currentCoroutineContext().ensureActive()
                 require(target == prefs(ctx).cachedUpdate())
                 ctx.recordInstallStatus("Bitte bestätige die Installation im Android-Dialog.")
-                session.commit(ctx.installCallback(id).intentSender)
+                session.commit(ctx.installCallback(id, target.code).intentSender)
             }
         } catch (e: Exception) {
             runCatching { installer.abandonSession(id) }
@@ -76,19 +85,49 @@ internal suspend fun installUpdate(ctx: Context, target: VerifiedMetadata) = wit
 }
 
 class InstallResultActivity : Activity() {
+    private val callbacks = MainScope()
+
+    override fun onDestroy() {
+        callbacks.cancel()
+        super.onDestroy()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        when (intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
-            PackageInstaller.STATUS_PENDING_USER_ACTION -> {
-                val prompt = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_INTENT, Intent::class.java)
-                runCatching { startActivity(requireNotNull(prompt)) }.onFailure {
-                    recordInstallStatus("Android konnte die Bestätigung nicht öffnen. Bitte erneut versuchen.")
+        val session = intent.getIntExtra(SESSION, -1)
+        val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
+        callbacks.launch {
+            try {
+                when (status) {
+                    PackageInstaller.STATUS_PENDING_USER_ACTION -> {
+                        val prompt = requireNotNull(IntentCompat.getParcelableExtra(
+                            intent, Intent.EXTRA_INTENT, Intent::class.java))
+                        rememberInstallation(applicationContext, session, intent.getLongExtra(TARGET, -1))
+                        startActivity(prompt)
+                    }
+                    PackageInstaller.STATUS_SUCCESS -> {
+                        recordInstallStatus("Installation abgeschlossen.", DiagnosticEvent.UPDATE_INSTALLED)
+                        reconcileInstallation(applicationContext)
+                    }
+                    else -> {
+                        cancelInstallation(applicationContext, session)
+                        if (status == PackageInstaller.STATUS_FAILURE_ABORTED)
+                            recordInstallStatus("Installation abgebrochen.", DiagnosticEvent.UPDATE_CANCELLED)
+                        else recordInstallStatus(
+                            "Android konnte die Aktualisierung nicht installieren. Die bisherige Version bleibt erhalten.",
+                            DiagnosticEvent.UPDATE_INSTALL_FAILED
+                        )
+                    }
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                runCatching { cancelInstallation(applicationContext, session) }
+                recordInstallStatus("Installation konnte nicht vorbereitet werden. Bitte erneut versuchen.",
+                    DiagnosticEvent.UPDATE_INSTALL_FAILED)
+            } finally {
+                finish()
             }
-            PackageInstaller.STATUS_SUCCESS -> recordInstallStatus("Installation abgeschlossen.")
-            PackageInstaller.STATUS_FAILURE_ABORTED -> recordInstallStatus("Installation abgebrochen.")
-            else -> recordInstallStatus("Android konnte die Aktualisierung nicht installieren. Die bisherige Version bleibt erhalten.")
         }
-        finish()
     }
 }

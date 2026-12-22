@@ -44,4 +44,33 @@ class WorkLogUiTest {
         Assert.assertEquals(listOf("START","PAUSE","RESUME","END"),rows.clocks().map { it.kind })
         Assert.assertTrue(verifyChain(rows))
     }
+
+    @Test fun workStartDialogCanBeCancelledWithoutWriting() {
+        val store = ledger(ui.activity)
+        val before = runBlocking { store.rows().clocks() }
+        val label = if (status(before) == "OFF") "Arbeitsbeginn nachtragen" else "Arbeitsbeginn ändern"
+        ui.waitUntil(20000L) { ui.onAllNodesWithText(label).fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithText(label).performScrollTo().performClick()
+        ui.onNodeWithText("Beginn speichern").assertExists()
+        ui.onNodeWithText("Abbrechen").performClick()
+        Assert.assertEquals(before, runBlocking { store.rows().clocks() })
+    }
+
+    @Test fun diagnosticsRequireOptInAndCanBeErased() {
+        Assume.assumeTrue(InstrumentationRegistry.getArguments().getString("worklogUi") == "yes")
+        val app = ui.activity.applicationContext
+        Assume.assumeFalse(diagnosticsEnabled(app))
+        ui.onNodeWithText("Optionen").performClick()
+        ui.onNodeWithText("Diagnoseprotokoll").performScrollTo().performClick()
+        ui.onNodeWithText("Standort einmal testen").assertDoesNotExist()
+        ui.onNode(isToggleable()).performScrollTo().performClick()
+        ui.onNodeWithText("Standort einmal testen").assertExists()
+        ui.onNodeWithText("Diagnoseprotokoll eingeschaltet").assertExists()
+        ui.onNodeWithText("Auswahl als TXT speichern").assertExists()
+        ui.onNode(isToggleable()).performScrollTo().performClick()
+        ui.onNodeWithText("Ausschalten und löschen").performClick()
+        ui.onNodeWithText("Standort einmal testen").assertDoesNotExist()
+        Assert.assertFalse(diagnosticsEnabled(app))
+        Assert.assertTrue(diagnostics(app).isEmpty())
+    }
 }

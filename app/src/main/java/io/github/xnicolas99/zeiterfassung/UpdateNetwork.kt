@@ -242,12 +242,16 @@ class UpdateCheckWorker(context: Context, params: WorkerParameters) : CoroutineW
                         downloadUpdate(ctx, target, true)
                     }
                 }
+                diagnose(ctx, if (available) DiagnosticEvent.UPDATE_AVAILABLE else DiagnosticEvent.UPDATE_CURRENT)
                 Result.success()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                currentCoroutineContext().ensureActive()
                 p.edit().putString(CHECK_NOTICE, e.forUser(false)).apply()
-                if (backgroundCheck() && e is IOException && runAttemptCount < 3) Result.retry() else Result.success()
+                if (backgroundCheck() && e is IOException && runAttemptCount < 3) return@withLock Result.retry()
+                diagnose(ctx, DiagnosticEvent.UPDATE_CHECK_FAILED)
+                Result.success()
             }
         }
     }
@@ -273,13 +277,16 @@ class ApkDownloadWorker(context: Context, params: WorkerParameters) : CoroutineW
                     }
                 }
                 p.edit().putString(DOWNLOAD_NOTICE, "APK geprüft. Bereit zur Installation.").apply()
+                diagnose(ctx, DiagnosticEvent.UPDATE_DOWNLOAD_READY)
                 Result.success()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 currentCoroutineContext().ensureActive()
                 p.edit().putString(DOWNLOAD_NOTICE, e.forUser(true)).apply()
-                if (backgroundCheck() && e is IOException && runAttemptCount < 3) Result.retry() else Result.failure()
+                if (backgroundCheck() && e is IOException && runAttemptCount < 3) return@withLock Result.retry()
+                diagnose(ctx, DiagnosticEvent.UPDATE_DOWNLOAD_FAILED)
+                Result.failure()
             }
         }
     }

@@ -29,7 +29,12 @@ class WorkLog : Application() {
     override fun onCreate() {
         super.onCreate()
         jobs.launch {
-            store.flow.collect { rows -> runCatching { refreshClock(this@WorkLog, rows) } }
+            diagnostics(this@WorkLog)
+            reconcileInstallation(this@WorkLog)
+            store.flow.collect { rows ->
+                runCatching { refreshClock(this@WorkLog, rows) }
+                    .onFailure { diagnose(this@WorkLog, DiagnosticEvent.CLOCK_FAILED) }
+            }
         }
         scheduleReminders(this)
         scheduleBackup(this)
@@ -44,6 +49,7 @@ class SystemEvents : BroadcastReceiver() {
             try {
                 when (intent.action) {
                     Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED -> {
+                        if (intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) reconcileInstallation(app)
                         registerPlaces(app)
                         scheduleReminders(app)
                         refreshClock(app,app.store.rows())
@@ -52,6 +58,7 @@ class SystemEvents : BroadcastReceiver() {
                         data = JSONObject().put("action",intent.action), source = "System")
                 }
             } catch (_: Exception) {
+                diagnose(app, DiagnosticEvent.SYSTEM_FAILED)
                 prefs(app).edit().putBoolean("systemEventError",true).apply()
             } finally { token.finish() }
         }
