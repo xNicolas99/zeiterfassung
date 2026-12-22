@@ -1,118 +1,72 @@
-name: WorkLog v1.0.2 · verify
+name: WorkLog 1.0.2 · stage verified assets
 on:
   workflow_dispatch:
-    inputs:
-      public_apk_delta:
-        description: Patch containing only public APK bytes for the pinned unsigned build
-        required: true
-        type: string
-permissions:
-  contents: read
+permissions: {}
 jobs:
-  verify:
+  draft:
     if: github.repository == 'xNicolas99/zeiterfassung' && github.actor == 'xNicolas99' && github.triggering_actor == 'xNicolas99' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/release/offline-v1.0.2'
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
     permissions:
       actions: read
-      contents: read
+      contents: write
+    timeout-minutes: 10
     steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: v102-aligned
-          github-token: ${{ github.token }}
-          run-id: 51087277987
-      - name: Require exact output from the pinned WorkLog build
-        run: |
-          set -euo pipefail
-          echo 'd994e82eb319061765142d333aea46fafe45e670663a928b8eb5af956d28d912  WorkLog-aligned.apk' | sha256sum --check
-          unzip -p WorkLog-aligned.apk META-INF/version-control-info.textproto | grep -F '7663f91459c9dcc9b332f529728dcb07345bca37'
-      - name: Reassemble the locally signed APK and verify the exact signed bytes
-        run: |
-          set -euo pipefail
-          jq -er '.inputs.public_apk_delta' "$GITHUB_EVENT_PATH" | base64 --decode > signed.apk.zst
-          echo '9a6204369da76600a8d69aa0a882970146e01e1c0b5436e3ced42d2071a7f025  signed.apk.zst' | sha256sum --check
-          zstd -qd --patch-from=WorkLog-aligned.apk signed.apk.zst -o WorkLog.apk
-          echo '253d03f49da7db734b48f6ff87336510bb9dd0d436ecc77d6d8f71c6c2134378  WorkLog.apk' > WorkLog.apk.sha256
-          sha256sum --check WorkLog.apk.sha256
-          tools="$ANDROID_HOME/build-tools/36.0.0"
-          "$tools/zipalign" -P 16 -c 4 WorkLog.apk
-          "$tools/apksigner" verify --print-certs WorkLog.apk > certs.txt
-          test "$(awk '/^Signer #[0-9]+ certificate SHA-256 digest:/ {print $NF}' certs.txt)" = '10b3573fc8693d447990ad21c5febf3d5ae41128f50b822c1b22f63bc60e6c58'
-          if grep -qi 'Android Debug' certs.txt; then exit 1; fi
-          "$tools/aapt2" dump badging WorkLog.apk > package.txt
-          if grep -q '^application-debuggable' package.txt; then exit 1; fi
-          grep -F "package: name='io.github.xnicolas99.zeiterfassung' versionCode='6' versionName='1.0.2'" package.txt
-          grep -F "native-code: 'arm64-v8a' 'armeabi-v7a' 'x86' 'x86_64'" package.txt
-          bytes="$(stat -c '%s' WorkLog.apk)"
-          (( bytes > 0 && bytes <= 209715200 ))
-          jq -n --arg name '1.0.2' --argjson code 6 --argjson size "$bytes" \
-            --arg sha "$(cut -d' ' -f1 WorkLog.apk.sha256)" \
-            '{schemaVersion:1,applicationId:"io.github.xnicolas99.zeiterfassung",
-              versionCode:$code,versionName:$name,apkAsset:"WorkLog.apk",sha256:$sha,sizeBytes:$size}' > update.json
-          echo 'be81d31a1984ebc29ab28b97c476d4cee6e6311050cde0c6d28c0c48de37056d  WorkLog.apk.sha256' | sha256sum --check
-          echo 'ce9056f521d633128a7a13adcf05c408356b65a8b2570b018a1d8cc6ae9664a1  update.json' | sha256sum --check
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: WorkLog-v102
-          path: |
-            WorkLog.apk
-            WorkLog.apk.sha256
-            update.json
-          if-no-files-found: error
-          retention-days: 1
-  regression:
-    needs: verify
-    strategy:
-      fail-fast: false
-      matrix:
-        scenario: [upgrade]
-    env:
-      AUDIT_CASE: ${{ matrix.scenario }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with:
-          distribution: temurin
-          java-version: '17'
-      - name: Prepare disposable GitHub runner
-        if: runner.environment == 'github-hosted'
-        shell: bash
-        run: |
-          set -euo pipefail
-          test -c /dev/kvm
-          if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then
-            sudo chgrp "$(id -gn)" /dev/kvm
-            sudo chmod g+rw /dev/kvm
-          fi
-          sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
-          if [[ ! -x "$sdk/sdkmanager" || ! -x "$sdk/avdmanager" ]]; then
-            bash scripts/setup-android.sh --accept-licenses
-            source scripts/android-env.sh
-            sdk="$(dirname "$WORKLOG_SDKMANAGER")"
-          fi
-          echo "$sdk" >> "$GITHUB_PATH"
-          "$sdk/sdkmanager" --sdk_root="$ANDROID_HOME" 'platform-tools' 'emulator' 'system-images;android-35;google_apis;x86_64'
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: WorkLog-v102
-          path: ${{ runner.temp }}/candidate
-      - name: Fetch stable version 1.0.1
+          github-token: ${{ github.token }}
+          run-id: 51090631667
+      - name: Require exact digests of the three locally verified files tested on Android 15
         run: |
           set -euo pipefail
-          mkdir "$RUNNER_TEMP/old"
-          curl --retry 2 --max-time 180 -fsSL --proto '=https' --proto-redir '=https' https://github.com/xNicolas99/zeiterfassung/releases/download/v1.0.1/WorkLog.apk -o "$RUNNER_TEMP/old/WorkLog.apk"
-          echo "497d23afb5a85237ba214c1d90d7aaff970a349e90228d6f1fdf4de8de789ba6  $RUNNER_TEMP/old/WorkLog.apk" | sha256sum --check
-      - name: Exercise signed WorkLog v1.0.2 on Android 15
-        run: bash scripts/android-probe.sh "$RUNNER_TEMP/old" "$RUNNER_TEMP/qa" "$RUNNER_TEMP/candidate/WorkLog.apk"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        with:
-          name: result-${{ matrix.scenario }}
-          path: ${{ runner.temp }}/qa/
-          if-no-files-found: warn
-          retention-days: 7
+          echo '253d03f49da7db734b48f6ff87336510bb9dd0d436ecc77d6d8f71c6c2134378  WorkLog.apk' | sha256sum --check
+          echo 'be81d31a1984ebc29ab28b97c476d4cee6e6311050cde0c6d28c0c48de37056d  WorkLog.apk.sha256' | sha256sum --check
+          echo 'ce9056f521d633128a7a13adcf05c408356b65a8b2570b018a1d8cc6ae9664a1  update.json' | sha256sum --check
+          sha256sum --check WorkLog.apk.sha256
+          unzip -p WorkLog.apk META-INF/version-control-info.textproto | grep -F '7663f91459c9dcc9b332f529728dcb07345bca37'
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs WorkLog.apk > certs.txt
+          test "$(awk '/^Signer #[0-9]+ certificate SHA-256 digest:/ {print $NF}' certs.txt)" = '10b3573fc8693d447990ad21c5febf3d5ae41128f50b822c1b22f63bc60e6c58'
+      - name: Check release history and create a draft for independent review
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          REVISION: 7663f91459c9dcc9b332f529728dcb07345bca37
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GH_REPO/commits/main" --jq .sha)" = "$REVISION"
+          test "$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)" = v1.0.1
+          tag=v1.0.2
+          set -euo pipefail
+          test "$(gh api "repos/$GH_REPO/commits/tags/$tag" --jq .sha)" = "$REVISION"
+          code="$(jq -er .versionCode update.json)"
+          [[ "$code" =~ ^[1-9][0-9]{0,9}$ ]]
+          gh api --paginate "repos/$GH_REPO/releases?per_page=100" | jq -s 'add' > history.json
+          jq -e --arg tag "$tag" 'type == "array" and all(.[]; .tag_name != $tag)' history.json
+          jq -e --arg version "${tag#v}" '
+            ($version | split(".") | map(tonumber)) as $next |
+            all(.[] | select(.draft == false and .prerelease == false);
+                (.tag_name | ltrimstr("v") | split(".") | map(tonumber)) < $next)' history.json
+          jq -r '.[] | select(.draft == false and .prerelease == false) |
+            [.assets[] | select(.name == "update.json") | .id] |
+            if length == 1 then .[0] else error("Missing release manifest") end' history.json > asset-ids
+          while read -r id; do
+            [[ "$id" =~ ^[0-9]+$ ]]
+            gh api "repos/$GH_REPO/releases/assets/$id" -H 'Accept: application/octet-stream' |
+              jq -e --argjson new "$code" '.applicationId == "io.github.xnicolas99.zeiterfassung" and
+                (.versionCode | type == "number" and floor == . and . > 0 and . < $new)'
+          done < asset-ids
+          cat > notes.md <<'END'
+          WorkLog 1.0.2 verbessert die Standorterkennung, die Arbeitszeithinweise und die Jahresstatistik.
+
+          • Beim Öffnen kurz nach der Ankunft bleibt die Ankunftserkennung aktiv. Ein laufender Besuch wird beim erneuten Öffnen besser berücksichtigt.
+          • Die Pausen- und Dauerhinweise erfassen zusammengehörige Abschnitte auch bei Unternehmenswechseln und über Mitternacht. Deine Buchungen bleiben unverändert.
+          • Die Jahresstatistik bleibt bei großer Schrift lesbar. Statistikzeitraum und Zeitkonto sind klar getrennt.
+          • Wiederherstellung, Emoji in Notizen und Dateinamen sowie Update-Pausen bei Uhrzeitänderungen wurden verbessert.
+
+          Für das Update von 1.0.0 oder 1.0.1 unter Optionen → Sicherung & Wiederherstellung ein Passwort für automatische Sicherungen speichern. Dann „Update herunterladen“ und „Installation vorbereiten“ wählen und den Android-Dialog bestätigen. Die laufende Buchung bleibt erhalten.
+
+          Bei RC1 oder RC2 zuerst eine verschlüsselte Sicherung erstellen. Die stabile WorkLog.apk separat installieren und die Sicherung dort einlesen. Die Testversion bis zur Kontrolle der Daten behalten.
+          END
+          gh release create v1.0.2 --draft --verify-tag --title 'WorkLog v1.0.2' --notes-file notes.md WorkLog.apk WorkLog.apk.sha256 update.json
+          gh release view v1.0.2 --json assets,isDraft,isPrerelease |
+            jq -e '.isDraft and (.isPrerelease|not) and (([.assets[].name]|sort)==["WorkLog.apk","WorkLog.apk.sha256","update.json"])'
