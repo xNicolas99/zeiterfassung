@@ -48,9 +48,11 @@ class SystemEvents : BroadcastReceiver() {
                         scheduleReminders(app)
                         refreshClock(app,app.store.rows())
                     }
-                    Intent.ACTION_TIME_CHANGED, Intent.ACTION_TIMEZONE_CHANGED -> app.store.put("TIME",
+                    Intent.ACTION_TIME_CHANGED, Intent.ACTION_TIMEZONE_CHANGED -> if (app.store.rows().isNotEmpty()) app.store.put("TIME",
                         data = JSONObject().put("action",intent.action), source = "System")
                 }
+            } catch (_: Exception) {
+                prefs(app).edit().putBoolean("systemEventError",true).apply()
             } finally { token.finish() }
         }
     }
@@ -61,12 +63,20 @@ class MainActivity : ComponentActivity() {
     private var request by mutableStateOf<Intent?>(null)
     private var prompt: CancellationSignal? = null
 
+    private fun navigation(intent: Intent): Intent {
+        val pages = setOf("Heute","Standorte","Updates","Sicherung","Tätigkeiten","Kalender",
+            "Diagnose","Zeitachse","Erinnerungen")
+        val page = intent.getStringExtra("page")?.takeIf { it in pages }
+        val at = intent.getLongExtra("at",0L).takeIf { it.local().year in 1900..2100 } ?: 0L
+        return Intent().putExtra("page",page).putExtra("at",at)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         locked = prefs(this).getBoolean("lock",false)
         if (locked) secure(true)
-        request = intent
+        request = navigation(intent)
         val store = ledger(this)
         registerPlaces(this)
         setContent {
@@ -92,7 +102,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        request = intent
+        request = navigation(intent)
     }
 
     override fun onStop() {
@@ -109,6 +119,11 @@ class MainActivity : ComponentActivity() {
         authenticate {
             prefs(this).edit().putBoolean("lock",enabled).apply()
             secure(enabled)
+            if (enabled) {
+                clearFenceAlerts(this)
+                val notices = getSystemService(android.app.NotificationManager::class.java)
+                Nudge.entries.forEach { notices?.cancel(it.notificationId) }
+            }
             (application as WorkLog).jobs.launch { refreshClock(application,ledger(application).rows()) }
             tell(if (enabled) "App-Schutz aktiv" else "App-Schutz deaktiviert")
         }

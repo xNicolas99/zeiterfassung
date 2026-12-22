@@ -95,6 +95,9 @@ abstract class JournalDb : RoomDatabase() {
                 .addMigrations(upgrade)
                 .addCallback(object : Callback() {
                     override fun onOpen(db: SupportSQLiteDatabase) {
+                        db.execSQL("CREATE TRIGGER IF NOT EXISTS deny_replace BEFORE INSERT ON journal " +
+                            "WHEN EXISTS(SELECT 1 FROM journal WHERE seq = NEW.seq) " +
+                            "BEGIN SELECT RAISE(ABORT, 'Append only'); END")
                         for (action in listOf("UPDATE","DELETE")) {
                             db.execSQL("CREATE TRIGGER IF NOT EXISTS deny_$action BEFORE $action ON journal " +
                                 "BEGIN SELECT RAISE(ABORT, 'Append only'); END")
@@ -121,7 +124,7 @@ data class Change(
 )
 
 @Singleton
-class Ledger @Inject constructor(private val db: JournalDb, @ApplicationContext private val context: Context) {
+class Ledger @Inject constructor(private val db: JournalDb, @param:ApplicationContext private val context: Context) {
     val flow get() = db.journal().watch()
     suspend fun rows() = db.journal().read()
     private fun boot() = Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, -1)
@@ -134,9 +137,11 @@ class Ledger @Inject constructor(private val db: JournalDb, @ApplicationContext 
         val monotone = SystemClock.elapsedRealtime()
         val boot = boot()
         val appended = mutableListOf<Entry>()
+        val byId = history.associateBy { it.id }
+        require(events.distinctBy { it.id }.size == events.size) { "Doppelte Buchung." }
         for (c in events) {
             val previous = appended.lastOrNull() ?: history.lastOrNull()
-            val old = history.lastOrNull { it.id == c.id }
+            val old = byId[c.id]
             require(c.expected == null || c.expected == old?.seq) { "Eintrag wurde bereits geändert." }
             require(old == null || old.kind == c.kind) { "Kennung ist bereits vergeben." }
             val row = Entry((previous?.seq ?: 0) + 1, c.id, c.kind, c.at, ZoneId.systemDefault().id,

@@ -98,6 +98,11 @@ fun ModelPage(rows: List<Entry>) {
     var date by remember { mutableStateOf(LocalDate.now()) }
     Panel("Sollzeit festlegen") {
         DateField("Gültig ab",date) { date = it }
+        if (date.dayOfWeek != DayOfWeek.MONDAY) {
+            TextButton({ date = date.minusDays(date.dayOfWeek.value - 1L) }) {
+                Text("Ab Wochenbeginn übernehmen")
+            }
+        }
         val record = models.lastOrNull { it.date() <= date }
         val model = record.model()
         key(date,record?.seq) {
@@ -289,6 +294,8 @@ fun Diagnostics(rows: List<Entry>, go: (String) -> Unit) {
             PairLine("Gerätestandort",if (ctx.locationOn()) "Ein" else "Aus")
             PairLine("Präziser Standort",if (ctx.canLocate(false)) "Erlaubt" else "Fehlt")
             PairLine("Im Hintergrund",if (ctx.canLocate(true)) "Erlaubt" else "Fehlt")
+            if (prefs(ctx).getBoolean("systemEventError",false))
+                Hint("Eine Systemmeldung konnte nicht verarbeitet werden. Uhrzeit und Standortstatus prüfen.")
             PairLine("Akkuoptimierung",if (battery) "Ausgenommen" else "Aktiv")
             Hint("GPS ist optional. Fehlende Freigaben können Lücken verursachen. Die Zeiterfassung funktioniert auch offline.")
             if (!notifications && Build.VERSION.SDK_INT >= 33) Action("Benachrichtigungen erlauben") {

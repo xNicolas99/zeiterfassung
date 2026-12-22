@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.NoteAdd
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -134,7 +135,7 @@ fun CalendarPage(rows: List<Entry>,date: LocalDate,choose: (LocalDate) -> Unit,g
         Link("Zeit nachtragen",Icons.Rounded.MoreTime) { go("Eintrag") }
         Link("Urlaub planen",Icons.Rounded.BeachAccess) { go("Urlaub") }
         Link("Tätigkeiten",Icons.Rounded.TaskAlt) { go("Tätigkeiten") }
-        Link("Notizen & Anhänge",Icons.Rounded.NoteAdd) { go("Notizen") }
+        Link("Notizen & Anhänge",Icons.AutoMirrored.Rounded.NoteAdd) { go("Notizen") }
     }
     key(date) { DayType(rows,date) }
 }
