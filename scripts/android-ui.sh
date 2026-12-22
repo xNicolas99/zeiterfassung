@@ -77,8 +77,9 @@ device install -t "$apks/app-debug-androidTest.apk"
 # sys.boot_completed can precede the launcher by several seconds on a busy AVD.
 # Only handle a stuck Pixel Launcher before instrumentation. Never dismiss app dialogs.
 for attempt in {1..8}; do
-    if device shell uiautomator dump /data/local/tmp/worklog-home.xml >/dev/null 2>&1; then
-        home="$(device shell cat /data/local/tmp/worklog-home.xml)"
+    # On a cold boot uiautomator can exit zero even when it produced no file.
+    if device shell uiautomator dump /data/local/tmp/worklog-home.xml 2>/dev/null | grep -F 'dumped to' >/dev/null &&
+       home="$(device shell cat /data/local/tmp/worklog-home.xml 2>/dev/null)"; then
         if [[ "$home" == *"Pixel Launcher isn"* && "$home" == *"responding"* && "$home" == *'package="android"'* ]]; then
             device shell am force-stop com.google.android.apps.nexuslauncher
             device shell input keyevent KEYCODE_HOME
