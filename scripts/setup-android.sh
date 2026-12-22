@@ -40,7 +40,7 @@ set +o pipefail
 yes | "$WORKLOG_SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses
 set -o pipefail
 "$WORKLOG_SDKMANAGER" --sdk_root="$ANDROID_HOME" \
-  "platform-tools" "platforms;android-$WORKLOG_SDK_API" "build-tools;$WORKLOG_BUILD_TOOLS"
+  "platform-tools" "platforms;android-${WORKLOG_SDK_API}.0" "build-tools;$WORKLOG_BUILD_TOOLS"
 if [[ ! -x "$GRADLE_HOME/bin/gradle" ]]; then
   gradle_zip="$tmp/gradle.zip"
   download_verified "https://downloads.gradle.org/distributions/gradle-${WORKLOG_GRADLE_VERSION}-bin.zip" \

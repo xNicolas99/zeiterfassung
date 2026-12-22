@@ -1,0 +1,5 @@
+<resources>
+    <string name="widget_worklog">WorkLog</string>
+    <string name="widget_start">Arbeit beginnen</string>
+    <string name="widget_end">Feierabend</string>
+</resources>

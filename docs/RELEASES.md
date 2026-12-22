@@ -1,13 +1,38 @@
 # Releases und In-App-Updates
 
-## Vertrag ab erster produktiver APK
-- Release applicationId: `io.github.xnicolas99.zeiterfassung`.
-- Jede produktive APK verwendet dieselbe langfristige Release-Signatur (nicht den Debug-Key). VersionCode strikt monoton, versionName semantisch, Git-Tag `v<versionName>`. Keine bestehende Version überschreiben.
-- GitHub Releases (öffentlich, solange der Eigentümer das Repository öffentlich betreibt): https://github.com/xNicolas99/zeiterfassung/releases
-- Stabile Releases enthalten genau die universelle signierte APK `WorkLog.apk`, `WorkLog.apk.sha256`, sowie `update.json`.
-- Vor Release: vollständiger Check, Migrations- und Backup/Restore-Tests; Paket-ID, Version, Signatur und Prüfsumme gegenüber Metadaten verifizieren. APKs niemals in Git einchecken.
+## Installation und Aktualisierung
 
-Beispiel für update.json (nur Schema, keine echten Release-Daten):
+Die produktive Paket-ID ist dauerhaft `io.github.xnicolas99.zeiterfassung`. Eine Test-APK mit der Endung `.debug` installiert sich daneben und hat einen eigenen Datenbestand. Sie kann den öffentlichen Versionsstand abrufen. Android akzeptiert sie nicht als Update der produktiven App. Für den Umzug von der Testversion zuerst eine verschlüsselte Sicherung exportieren und in der leeren produktiven App wiederherstellen.
+
+Unter **Einstellungen → Updates** stehen der installierte Stand, die manuelle Prüfung und bei einer neueren Version die Versionshinweise. Die tägliche Prüfung ist anfangs an, der automatische Download aus und die WLAN-Beschränkung an. WorkManager führt die erste planmäßige Prüfung frühestens nach einem Tag und bei bestehender Verbindung aus. Energiesparen, ein erzwungener App-Stopp und HyperOS können Hintergrundaktionen verschieben. Die Benachrichtigung lässt sich unter **Erinnerungen** separat ausschalten.
+
+1. Unter **Sicherung** ein sicheres Passwort speichern und eine externe Sicherung erstellen. Passwort getrennt aufbewahren. Vor jeder Installation legt WorkLog zusätzlich eine geprüfte verschlüsselte lokale Version an. Bei fehlendem Passwort, unzureichendem Speicher oder fehlgeschlagener Sicherung erfolgt keine Installation.
+2. Unter **Updates** prüfen und gegebenenfalls herunterladen. Ein abgebrochener Download kann wiederholt werden. Der Abbruch unterdrückt weitere automatische Versuche für dieselbe Prüfsumme.
+3. **Installation vorbereiten** antippen. Falls Android danach fragt, die Installation aus dieser Quelle erlauben. Zurück in WorkLog erneut auf die Schaltfläche tippen und den Systemdialog bestätigen. Die Freigabe lässt sich danach wieder entziehen. Eine abgebrochene Installation ist kein Grund für eine Deinstallation.
+4. App öffnen, Versionsnummer, letzte Buchungen, Saldo und Geofences kontrollieren. Die App verwendet ausschließlich nichtdestruktive Datenbankmigrationen.
+
+## Vorabversionen
+
+Ein bewusst gesetzter Tag wie `v1.0.0-rc.1` auf einem Commit aus `main` startet den [Test-Workflow](../.github/workflows/preview.yml). Alternativ lässt sich dieser manuell auf einem bestehenden RC-Tag starten. Der Tag muss zur Version der Variante `preview` passen. Der Workflow führt die JVM-Tests und Lint aus, baut eine universelle APK und prüft Signatur, Ausrichtung, Paket-ID, Versionsname, Startaktivität und die vier unterstützten CPU-Architekturen. Nur ein zweiter Job ohne Quellcode-Checkout schreibt den Entwurf auf GitHub. Der Entwurf enthält die Test-APK und die SHA-256-Datei. Der Workflow hat keinen Zugriff auf die produktive Signierumgebung.
+
+Vor der manuellen Veröffentlichung beide Dateien aus dem Entwurf laden, den SHA-256-Wert vergleichen und die APK nochmals mit `bash scripts/check-preview.sh DATEI TAG` prüfen. Als Vorabversion veröffentlichen. Der stabile Update-Kanal ignoriert Vorabversionen.
+
+Jeder neue Runner erzeugt einen temporären Testschlüssel. Bei einem Signaturwechsel kann Android ein vorhandenes Testpaket nicht aktualisieren. Vor dem Wechsel eine verschlüsselte Sicherung außerhalb der App speichern und prüfen. Erst nach geprüfter Sicherung gegebenenfalls das alte Testpaket entfernen, die neue App installieren und die Daten wiederherstellen. Der Wechsel zur produktiven Paket-ID ist ohne vorherige Deinstallation möglich.
+
+## Öffentlicher Feed
+
+Der Updater fragt [das letzte stabile GitHub-Release](https://api.github.com/repos/xNicolas99/zeiterfassung/releases/latest) ohne Token ab. GitHub und seine Downloadserver erhalten technisch notwendige Verbindungsdaten wie die IP-Adresse. Arbeitsdaten und Standortdaten werden nicht hochgeladen. Die App verwendet ETags, Verbindungs- und Lesefristen sowie begrenzte automatische Wiederholungen mit wachsendem Abstand. HTTP 404, Drosselung, Verbindungsprobleme und ungültige Daten werden in der App angezeigt. Bei einem privaten Repository ist ein eigener öffentlicher Feed oder ein gesondert abgesicherter Kanal nötig.
+
+Nur fertig veröffentlichte Releases aus [xNicolas99/zeiterfassung](https://github.com/xNicolas99/zeiterfassung/releases) mit einem stabilen Tag `v<versionName>` und genau drei Assets sind vorgesehen.
+
+| Datei | Inhalt |
+|---|---|
+| `WorkLog.apk` | universelle produktive APK mit der langfristigen Signatur |
+| `WorkLog.apk.sha256` | SHA-256 im Format von `sha256sum` |
+| `update.json` | Prüfwerte der tatsächlich signierten APK |
+
+Beispiel für das Schema mit rein illustrativen Werten
+
 ```json
 {
   "schemaVersion": 1,
@@ -15,27 +40,45 @@ Beispiel für update.json (nur Schema, keine echten Release-Daten):
   "versionCode": 1,
   "versionName": "0.1.0",
   "apkAsset": "WorkLog.apk",
-  "sha256": "<64 lowercase hex characters>",
+  "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
   "sizeBytes": 12345678
 }
 ```
 
-## In-App-Updater (noch zu implementieren)
-- Optional konfigurierbare Hintergrundprüfung (Standard einmal täglich per WorkManager; kein exaktes Timing versprechen), zusätzlich manuell unter Einstellungen; optional nur WLAN für Downloads.
-- Abfrage `https://api.github.com/repos/xNicolas99/zeiterfassung/releases/latest`, ETag/If-None-Match, sinnvoller Timeout und Backoff; öffentliche API ohne Token. 404 bei erstem Release, Rate Limit/403/429, offline und fehlerhafte Metadaten ohne Absturz behandeln.
-- Nur veröffentlichte stabile Releases, passende Assets des fest zugeordneten Repositorys und HTTPS akzeptieren. Metadaten prüfen; VersionCode, nicht lexikografische Tags, mit installiertem Build vergleichen.
-- Release Notes anzeigen und neue Version per Benachrichtigung anbieten. Optional automatischer Download; Installation ausschließlich nach Nutzerentscheidung mit Android PackageInstaller und notwendiger Freigabe für Installationen aus dieser Quelle.
-- APK in privatem temporären App-Speicher ablegen, maximal erlaubte Größe prüfen, SHA-256 überprüfen, Paket-ID, tatsächlich enthaltenen versionCode und signierendes Zertifikat bzw. gültige Signaturidentität gegen installierte App prüfen. Androids eigene Signaturprüfung bleibt verbindlich. Downgrades, falsche Signaturen, unvollständige Downloads und nicht passende Pakete ablehnen.
-- Vor Installation vollständige lokale Sicherung prüfen/erstellen; Datenbankmigrationen ohne Datenverlust. Keine Deinstallation, keine stillen Installationen erzwingen, keine Root-/Accessibility-Umgehung.
-- Keine GitHub-Zugangstokens in APK oder Repository. Sollte der Quellcode später privat werden, einen getrennten öffentlichen Release-Feed oder einen bewusst authentifizierten sicheren Update-Kanal vorsehen; niemals ein fest eingebautes Zugangstoken.
-- Tests: neuere/gleiche/ältere Version, fehlende Assets, kaputte Prüfsumme, fremdes Zertifikat/falsche Paket-ID, Download-Abbruch, offline, verweigerte Installation, Update unter HyperOS.
+Der Updater folgt für Release-Dateien nur HTTPS-Weiterleitungen auf ausgewählte GitHub-Downloadhosts. Er prüft die Dateigröße bis maximal 200 MiB, SHA-256, Paket-ID, `versionCode`, Versionsnamen und die exakte Menge der aktuellen Signaturzertifikate gegen die installierte App. Der numerische `versionCode` muss steigen. Eine Schlüsselrotation braucht vorab ein eigenes Migrationskonzept. Die zusätzliche Prüfsummendatei dient auch dem manuellen Vergleich. Die Prüfsumme allein belegt keine Herkunft. Android prüft die Signatur nochmals bei der Installation über PackageInstaller. Die APK liegt im privaten Cache und kann bei Speicherknappheit erneut heruntergeladen werden.
 
-## Release-Pipeline
-Aktiver manueller Check-Workflow ist vorbereitet. Die Release-Pipeline ist erst nach Implementierung der App und Bereitstellung eines echten Signaturschlüssels zu aktivieren. Dann auf explizit angelegten v-Tags aus main auslösen, nie für PRs oder ungeprüfte Branches.
+## Einmalige Freigabe der Release-Pipeline
 
-- Keystore sicher offline generieren und verschlüsselt sichern. Nur in geschützten GitHub Actions Secrets hinterlegen: ANDROID_KEYSTORE_B64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD. Öffentlicher SHA-256-Zertifikatfingerabdruck als Repository/Environment-Variable ANDROID_SIGNING_CERT_SHA256.
-- CI: JDK/SDK/Gradle-Grundlage, Wrapper-Validierung, Tests/Lint, assembleRelease (unsigned), zipalign, apksigner mit Secrets nur im Signierschritt; apksigner verify, Versions-/Paketprüfung mittels SDK-Werkzeugen und monotone VersionCode-Prüfung gegen vorherigen Release. update.json und SHA-256 aus tatsächlicher APK erstellen.
-- GitHub Release erst nach allen erfolgreichen Prüfungen mit genau diesen drei Assets erstellen; GitHub-Token nur für Release-Job mit contents:write. Keine Secrets ausgeben, temporäre Schlüsseldatei sicher löschen.
-- Regelmäßige Test-Builds in Codex Cloud; GitHub Runner nur auf manuelle Anforderung oder offizielle Release-Tags. Niemals einen öffentlichen Workflow für ungeprüften fremden Code mit Signatursecrets ausführen.
+**Offene Voraussetzung** ist ein langfristig aufbewahrter produktiver Signaturschlüssel. Die regulären Tests erzeugen keinen solchen Schlüssel. Die [Release-Pipeline](../.github/workflows/release.yml) bleibt ohne die Repository-Variable `WORKLOG_RELEASE_ENABLED=true` inaktiv. Eine Release-Freigabe erfolgt gesondert durch den Eigentümer.
 
-Referenzen: [GitHub Releases API](https://docs.github.com/en/rest/releases/releases#get-the-latest-release), [Android App Signing](https://developer.android.com/studio/publish/app-signing), [PackageInstaller](https://developer.android.com/reference/android/content/pm/PackageInstaller).
+1. Vor dem ersten produktiven Build prüfen, ob bereits ein Schlüssel verwendet wurde. Falls ja, genau diesen weiterverwenden. Bei einem neuen Produkt auf einem vertrauenswürdigen Offline-Rechner außerhalb des Repositorys einen privaten Keystore erzeugen. Das folgende Beispiel lässt Passwörter interaktiv abfragen.
+   ```bash
+   umask 077
+   keytool -genkeypair -storetype PKCS12 -keystore WorkLog.p12 \
+     -alias worklog -keyalg RSA -keysize 4096 -validity 15000
+   keytool -list -v -keystore WorkLog.p12 -alias worklog
+   ```
+   Bei PKCS12 wird üblicherweise dasselbe Passwort für Schlüssel und Speicher genutzt. Der Zertifikatsinhalt ist öffentlich, daher keine privaten Namen oder Adressen eintragen. Das Zertifikat und seinen öffentlichen SHA-256-Fingerabdruck getrennt prüfen. Verschlüsselte Sicherungskopien des Keystores offline auf getrennten Medien aufbewahren, Zugangsdaten gesondert sichern und eine Wiederherstellung testen. Bei Schlüsselverlust sind reguläre Updates gefährdet.
+2. In GitHub `main`, Tags `v*` sowie Änderungen an Workflows und Buildskripten schützen. Für die Umgebung `release` vertrauenswürdige Prüfer und eine Beschränkung auf geschützte Versionstags einrichten. Keine Signatur-Secrets an PRs, ungeprüfte Branches oder Forks geben.
+3. Die vier **Environment Secrets** aus einem vertrauenswürdigen Terminal setzen. Der folgende Aufruf liest den Keystore direkt in die Eingabe der GitHub CLI. Die übrigen Werte werden interaktiv eingegeben. Base64 ist keine Verschlüsselung.
+   ```bash
+   export GH_REPO=xNicolas99/zeiterfassung
+   base64 < WorkLog.p12 | tr -d '\n' | gh secret set ANDROID_KEYSTORE_B64 --env release
+   gh secret set ANDROID_KEYSTORE_PASSWORD --env release
+   gh secret set ANDROID_KEY_ALIAS --env release
+   gh secret set ANDROID_KEY_PASSWORD --env release
+   ```
+   Zusätzlich den unabhängig verifizierten öffentlichen SHA-256-Zertifikatfingerabdruck als Umgebungsvariable `ANDROID_SIGNING_CERT_SHA256` eintragen. Erst nach fachlicher Freigabe die Repository-Variable `WORKLOG_RELEASE_ENABLED` aktivieren.
+4. Vor jeder Veröffentlichung in `app/build.gradle.kts` eine neue semantische Versionsnummer und einen strikt höheren `versionCode` eintragen. Geprüfte Änderungen in `main` übernehmen. Tests, Lint, Migration, Backup und Wiederherstellung sowie Installation auf einem geeigneten Testgerät einschließlich HyperOS überprüfen.
+5. Nur nach ausdrücklicher Freigabe einen passenden, geschützten Tag am geprüften Commit anlegen. Der Workflow läuft beim Push eines solchen Tags oder manuell über `workflow_dispatch` **mit dem bestehenden Tag als Ref**. Der Build prüft Tag und Abstammung aus `main`, validiert den Gradle-Wrapper und führt die Projektprüfungen und den unsignierten Release-Build aus.
+6. Erst nach der Genehmigung in der Umgebung `release` signiert ein getrennter Runner ohne Repository-Checkout die ausgerichtete APK. Er prüft Signatur und Metadaten und erzeugt die beiden Begleitdateien. Nur der letzte Job erhält `contents: write`. Er überprüft den Commit, vergleicht den Versionscode mit allen früheren stabilen Manifesten und veröffentlicht den Entwurf mit automatisch erzeugten Versionshinweisen nach Prüfung der Assetliste. Fehlgeschlagene Entwürfe müssen geprüft werden. Keine bestehende Veröffentlichung überschreiben.
+
+Der manuelle [Android-Check](../.github/workflows/android-check.yml) ist vom Release getrennt. Reguläre Tests und Test-APKs entstehen lokal bzw. in Codex Cloud. Die Pipeline allein beweist weder einen erfolgreichen produktiven Signaturvorgang noch einen erfolgreichen Gerätewechsel. Die Versionen der Werkzeuge sind festgelegt. Eine bitgenaue Reproduzierbarkeit signierter APKs auf unterschiedlichen Runnern ist nicht nachgewiesen.
+
+## Prüfplan
+
+- `UpdatePolicyTest` prüft u. a. fehlende und doppelte Assets, fremde URLs, unvollständige Downloads, abweichende Bytes, Abbruch, abweichende Paket- und Signaturidentitäten sowie ungültige Versionsdaten.
+- `UpdateIntegrationTest` prüft auf Android die Ablehnung der eigenen APK als vorgetäuschtes Upgrade und den Aufbau des Widgets.
+- Vor der ersten produktiven Freigabe mit einem getrennten Testkanal prüfen, ob ein echtes signiertes Folgepaket über den Systemdialog installierbar ist, ob verweigerte Berechtigungen und Abbruch die Ausgangsversion erhalten und ob Daten, Sicherungen und Geofences nach dem Upgrade verfügbar sind. Der Produktivkanal darf keine Testschlüssel akzeptieren.
+
+Weitere Informationen bieten die [GitHub Releases API](https://docs.github.com/en/rest/releases/releases#get-the-latest-release), die [Android-Signaturanleitung](https://developer.android.com/build/publish/app-signing) und [PackageInstaller](https://developer.android.com/reference/android/content/pm/PackageInstaller).

@@ -34,3 +34,9 @@ bash scripts/check-app.sh
 Der Setup-Skript-Aufruf ist idempotent bei vollständiger vorheriger Installation. Ein Android-Emulator wird nicht automatisch installiert; prüfe KVM und Ressourcen separat. Tests auf einem physischen HyperOS-Gerät bleiben nötig. Der Basis-Check beweist weder das erfolgreiche Kompilieren der noch fehlenden App noch deren Funktionsfähigkeit.
 
 Hinweis: Die Cloud-Umgebung ist eine separate ChatGPT-Konfiguration; diese Repository-Dateien allein erzeugen oder veröffentlichen sie nicht. [Offizielle Anleitung](https://learn.chatgpt.com/docs/environments/cloud-environments).
+
+## Paketnamen für Android 17
+
+Der SDK Manager 15859902 führt die Basisplattform als `platforms;android-37.0`. Der frühere Bezeichner `platforms;android-37` ist im verfügbaren Paketkatalog nicht vorhanden. Installation und Prüfung verwenden deshalb den vollständigen Paketnamen. Die API-Stufe für compileSdk und targetSdk bleibt 37. Ein symbolischer Link auf android.jar allein ist keine vollständig installierte Plattform.
+
+In der vorbereiteten Cloud-Umgebung aus dem Repository-Stamm vor den Prüfungen `source /workspace/.worklog-android/activate.sh` laden, falls diese Aktivierungsdatei vorhanden ist. Sie verwendet die bereits installierte Toolchain und lädt `scripts/android-env.sh`. Ein erneutes Akzeptieren der Lizenzen ist dort nicht nötig.
