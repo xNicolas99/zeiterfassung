@@ -12,8 +12,6 @@ import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.SecretKeySpec
 
-internal fun ByteArray.reportHex() = joinToString("") { "%02x".format(it) }
-
 internal fun InputStream.reportDigest(): String {
     val digest = MessageDigest.getInstance("SHA-256")
     val buffer = ByteArray(65536)
@@ -22,7 +20,7 @@ internal fun InputStream.reportDigest(): String {
         if (n < 0) break
         digest.update(buffer, 0, n)
     }
-    return digest.digest().reportHex()
+    return digest.digest().asHex()
 }
 
 internal fun List<Entry>.fileIds() = asSequence()
@@ -194,7 +192,7 @@ internal object PortableBackup {
                     n -= size
                 }
             }
-            require(digest.digest().reportHex() == hash)
+            require(digest.digest().asHex() == hash)
         }
         require(input.read() == -1)
         return Snapshot(rows, settings, created)

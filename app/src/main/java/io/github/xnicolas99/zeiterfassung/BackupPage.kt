@@ -83,7 +83,7 @@ fun BackupPage(rows: List<Entry>) {
     }
 
     val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) inspect { checkNotNull(context.contentResolver.openInputStream(uri)) }
+        if (uri?.scheme == "content") inspect { checkNotNull(context.contentResolver.openInputStream(uri)) }
     }
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
         val file = selected

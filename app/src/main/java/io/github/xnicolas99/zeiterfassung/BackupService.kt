@@ -157,6 +157,7 @@ internal suspend fun createVersion(context: Context, password: CharArray): File 
 }
 
 internal suspend fun copyVersion(context: Context, file: File, uri: Uri) = withContext(Dispatchers.IO) {
+    require(uri.scheme == "content")
     val resolver = context.contentResolver
     checkNotNull(resolver.openOutputStream(uri, "wt")).use { out ->
         file.inputStream().use { it.copyTo(out) }
@@ -206,6 +207,7 @@ internal suspend fun inspectBackup(
                     }
                     edit.apply()
                     scheduleReminders(context)
+                    registerPlaces(context)
                 }
                 preview
             } finally {
