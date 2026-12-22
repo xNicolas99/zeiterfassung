@@ -1,4 +1,4 @@
-# Anforderungsliste und Prüfung · 0.1.0
+# Anforderungsliste und Prüfung · 1.0.0-rc.1
 
 Diese Übersicht unterscheidet den gelieferten Funktionsumfang von der praktischen Prüfung. Der Stand ist für Tests vorgesehen. Es gibt keine Produktionsfreigabe. Die Abschnittsnummern entsprechen dem Entwicklungsauftrag.
 
@@ -18,11 +18,20 @@ Diese Übersicht unterscheidet den gelieferten Funktionsumfang von der praktisch
 | 17–18 · Auswertungen | Diagramme, getrennte Kontopositionen, versionierte Monats- und Jahresabschlüsse, native A4-Berichte, CSV, JSON, XLSX und signierte ZIPs | 41 synthetische Tageswerte formatübergreifend geprüft. Layoutprobe über Desktop-Skia. Android-Druck und PDF-Erzeugung separat auf einem Gerät prüfen. Karte im Bericht ist eine Koordinatenskizze. Anhänge sind wählbare ZIP-Dateien mit PDF-Verzeichnis. |
 | 19 · Sicherungen | Manuelle und tägliche verschlüsselte Versionen, Wiederherstellung auf leerem oder passendem Stand, Keystore-Speicher für Automatik, optionaler HTTPS-WebDAV-Upload, App-Schutz | Fehlerfälle und Wiederherstellung in zwei getrennten Datenbanken geprüft. Reales Zweitgerät, Biometrie und Nextcloud-Server offen. Kein Zusammenführen divergierender Journale. Server-Download über einen Dateianbieter. [Umfang und Größenlimits](DATEN.md). |
 | 20–21 · Gerät und Zeit | Geführte Einrichtung, Diagnose, Neustart-Empfänger, monotone laufende Uhr, UTC, Zone und Zeitwechselereignisse | Logiktests bestanden. Ein erzwungener Prozessabbruch, echter Reboot, Zeitzonenwechsel auf Reisen sowie HyperOS-Verhalten sind offen. Auswertungen verwenden die aktuelle Gerätezone. |
-| 22–23 · Updates und Release | Stabile GitHub-Releases, manuell/täglich, WLAN und Downloadoptionen, Prüfsummen, Paket- und Signaturprüfung, Sicherung vor PackageInstaller, gesperrter Tag-Workflow | Sieben JVM-Tests für den Updater und lokale Workflow-Prüfungen. Kein End-to-End-Upgrade, kein GitHub-Runner-Lauf, kein produktiver Schlüssel bereitgestellt. Reproduzierbare Versionsvorgaben, keine nachgewiesene Bitidentität auf verschiedenen Rechnern. |
+| 22–23 · Updates und Release | Stabile GitHub-Releases, manuell/täglich, WLAN und Downloadoptionen, Prüfsummen, Paket- und Signaturprüfung, Sicherung vor PackageInstaller, gesperrter Tag-Workflow | Sieben JVM-Tests für den Updater und lokale Workflow-Prüfungen. End-to-End-Upgrade und Freigabe der produktiven Signierumgebung stehen aus. Reproduzierbare Versionsvorgaben, keine nachgewiesene Bitidentität auf verschiedenen Rechnern. |
 | 24 · Privatsphäre | Keine persönlichen Beispieldaten, keine Telemetrie, lokale Datenhaltung, kein Konto notwendig, getrennte Test-ID | Geheimnis- und Dateiprüfung vor Push. Die App-Datenbank ist nicht zusätzlich verschlüsselt. Automatische Updateabfrage standardmäßig aktiv. |
 | 25–27 · Lieferung | Quellcode, Tests, APK-Build, Dokumentation und vorbereiteter Release-Prozess | Siehe Ergebnisse unten. Offene Prüfungen vor einer Freigabe auf einem separaten Testgerät durchführen. |
 
-## Tatsächliche Prüfergebnisse
+## Prüfstand für 1.0.0-rc.1
+
+Die Version für Android 9 und neuer trägt den Versionscode 2. Die Tests liefen lokal in der Cloud mit den unten aufgeführten Werkzeugversionen.
+
+- `bash scripts/check-app.sh` lief erfolgreich. Alle 61 JVM-Tests bestanden. Es wurde kein Test übersprungen.
+- Debug-APK, Android-Testpaket, Testfassung `preview` und unsignierte Release-APK wurden gebaut. Lint meldete für Debug, Preview und Release jeweils 0 Fehler und 55 Warnungen.
+- `bash scripts/check-preview.sh` bestätigte die APK-Signatur, 16-KiB-Ausrichtung, Paket-ID mit der Endung `.debug`, Version, Startaktivität und die vier CPU-Architekturen. Der Prüfer wies einen stabilen Tag und die Debug-APK zurück. Die Testfassung ist nicht debuggierbar. Der lokale Testschlüssel unterscheidet sich vom temporären Schlüssel eines GitHub-Runners.
+- Die Release-APK trägt die produktive Paket-ID und den Versionsnamen `1.0.0`. Die stabile Version ist nicht freigegeben. Die unten beschriebenen Einschränkungen der Gerätetests gelten weiter.
+
+## Prüfergebnisse der Entwicklungsversion 0.1.0
 
 Für den Quellstand `6af5650` liefen in der vorbereiteten Cloud JDK 17, Gradle 9.6.1, AGP 9.4.0, Build Tools 36.0.0 und Android-Plattform 37.0. Das Setup musste den im SDK-Katalog tatsächlich vorhandenen Paketnamen verwenden. Die Änderungen an Setup und Umgebungsprüfung sind in [CLOUD-SETUP.md](CLOUD-SETUP.md) erklärt.
 

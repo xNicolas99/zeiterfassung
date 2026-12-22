@@ -11,6 +11,14 @@ Unter **Einstellungen → Updates** stehen der installierte Stand, die manuelle 
 3. **Installation vorbereiten** antippen. Falls Android danach fragt, die Installation aus dieser Quelle erlauben. Zurück in WorkLog erneut auf die Schaltfläche tippen und den Systemdialog bestätigen. Die Freigabe lässt sich danach wieder entziehen. Eine abgebrochene Installation ist kein Grund für eine Deinstallation.
 4. App öffnen, Versionsnummer, letzte Buchungen, Saldo und Geofences kontrollieren. Die App verwendet ausschließlich nichtdestruktive Datenbankmigrationen.
 
+## Vorabversionen
+
+Ein bewusst gesetzter Tag wie `v1.0.0-rc.1` auf einem Commit aus `main` startet den [Test-Workflow](../.github/workflows/preview.yml). Alternativ lässt sich dieser manuell auf einem bestehenden RC-Tag starten. Der Tag muss zur Version der Variante `preview` passen. Der Workflow führt die JVM-Tests und Lint aus, baut eine universelle APK und prüft Signatur, Ausrichtung, Paket-ID, Versionsname, Startaktivität und die vier unterstützten CPU-Architekturen. Nur ein zweiter Job ohne Quellcode-Checkout schreibt den Entwurf auf GitHub. Der Entwurf enthält die Test-APK und die SHA-256-Datei. Der Workflow hat keinen Zugriff auf die produktive Signierumgebung.
+
+Vor der manuellen Veröffentlichung beide Dateien aus dem Entwurf laden, den SHA-256-Wert vergleichen und die APK nochmals mit `bash scripts/check-preview.sh DATEI TAG` prüfen. Als Vorabversion veröffentlichen. Der stabile Update-Kanal ignoriert Vorabversionen.
+
+Jeder neue Runner erzeugt einen temporären Testschlüssel. Bei einem Signaturwechsel kann Android ein vorhandenes Testpaket nicht aktualisieren. Vor dem Wechsel eine verschlüsselte Sicherung außerhalb der App speichern und prüfen. Erst nach geprüfter Sicherung gegebenenfalls das alte Testpaket entfernen, die neue App installieren und die Daten wiederherstellen. Der Wechsel zur produktiven Paket-ID ist ohne vorherige Deinstallation möglich.
+
 ## Öffentlicher Feed
 
 Der Updater fragt [das letzte stabile GitHub-Release](https://api.github.com/repos/xNicolas99/zeiterfassung/releases/latest) ohne Token ab. GitHub und seine Downloadserver erhalten technisch notwendige Verbindungsdaten wie die IP-Adresse. Arbeitsdaten und Standortdaten werden nicht hochgeladen. Die App verwendet ETags, Verbindungs- und Lesefristen sowie begrenzte automatische Wiederholungen mit wachsendem Abstand. HTTP 404, Drosselung, Verbindungsprobleme und ungültige Daten werden in der App angezeigt. Bei einem privaten Repository ist ein eigener öffentlicher Feed oder ein gesondert abgesicherter Kanal nötig.
