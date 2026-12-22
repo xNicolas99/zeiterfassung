@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [balance, transfer, details, zoom]
+        scenario: [profile, lifecycle, tablet]
     env:
       AUDIT_CASE: ${{ matrix.scenario }}
     runs-on: ubuntu-24.04

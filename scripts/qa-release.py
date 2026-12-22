@@ -408,10 +408,87 @@ def zoom():
     shot('begin-zoom')
     sh('input','swipe',360,772,360,337,420);pause()
     shot('begin-zoom-scrolled')
+def profile():
+    def company(letter):
+        settings('Unternehmen & Arbeitsart','profile-'+letter)
+        edit('Firma'+letter,0,True)
+        edit('Ort'+letter,1,True)
+        press('Als Vorgabe speichern')
+        pause(1.3)
+        press('Heute')
+    company('A')
+    press('Arbeit beginnen');pause(1.2)
+    shot('start-company')
+    company('B')
+    press('Pause beginnen');pause(1.2)
+    shot('pause-company')
+    press('Pause beenden');pause(1.2)
+    press('Feierabend');pause(1.2)
+    press('Zeitachse')
+    shot('timeline-companies')
+def test_update():
+    settings('Updates','update')
+    press('Auf Updates prüfen')
+    pause(9)
+    shot('update-result')
+def test_switches():
+    settings('Arbeitszeithinweise','warnings')
+    swipe()
+    shot('lower-warnings')
+def denied():
+    settings('Arbeitsorte & Import','places')
+    press('Arbeitsort hinzufügen')
+    edit('Beispiel')
+    press('Aktuellen Standort verwenden',4)
+    pause(1)
+    shot('permission-dialog',False)
+    key(4)
+    shot('dismissed')
+    swipe()
+    shot('dismissed-fields')
+def external_copy(recreate):
+    import secrets
+    pw=secrets.token_hex(10)
+    if recreate:
+        sh('settings','put','global','always_finish_activities',1)
+        pause()
+    settings('Sicherung & Wiederherstellung','backup-begin',4)
+    secret(pw);secret(pw,1)
+    press('Sichern und Kopie speichern',4);pause(4.5)
+    shot('picker',False)
+    save_doc()
+    pause(2)
+    shot('saved-copy')
+    event('files',recreate=recreate,files=sh('ls','-l','/sdcard/Download/'))
+    sh('settings','put','global','always_finish_activities',0)
+def tablet():
+    sh('wm','size','1600x2560');sh('wm','density',320)
+    pause(2)
+    open_app()
+    shot('tablet-home')
+    press('Arbeit beginnen')
+    pause(1)
+    shot('tablet-running')
+    view('Kalender','tablet-calendar')
+    view('Statistik','tablet-statistics')
+    press('Jahr')
+    rotate(1)
+    shot('tablet-annual')
+    press('Optionen')
+    shot('tablet-options')
+    settings('Wochenstunden*','tablet-model')
+    edit('37,5',clear=True)
+    shot('tablet-wide-edited')
+    rotate(0)
+    shot('tablet-narrow')
+def version_details():
+    settings('Erinnerungen','reminders')
+    swipe()
+    shot('reminders-bottom')
 origin=time.monotonic()
 w,h=(720,1280) if case=='compact' else (1080,2400)
 width,height=w,h
-if case in ('balance','details','transfer'):
+if case in ('balance','details','transfer','profile','lifecycle'):
     sh('wm','density',320)
     pause(1.7)
 if case=='compact':
@@ -420,7 +497,9 @@ if case=='compact':
     sh('cmd','uimode','night','yes')
     pause(2)
 event('configuration',case=case,size=sh('wm','size'),density=sh('wm','density'),font=sh('settings','get','system','font_scale'))
-runs={'balance':[payout,seven,model], 'transfer':[transfer], 'details':[csv,open_pdf,vacation,report],
+runs={'profile':[profile,test_update,test_switches,version_details,denied],
+      'lifecycle':[lambda:external_copy(False),lambda:external_copy(True),backup], 'tablet':[tablet],
+      'balance':[payout,seven,model], 'transfer':[transfer], 'details':[csv,open_pdf,vacation,report],
       'zoom':[scaled,zoom,keyboard],
       'clock':[run_clock,calendar,timeline,report],
       'compact':[compact,landscape,lambda:settings('Wochenstunden*','small-hours'),lambda:settings('Urlaub','small-vacation'),lambda:view('Export','small-export')],
