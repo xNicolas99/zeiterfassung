@@ -376,24 +376,39 @@ def start_shift():
 
 def source_switch():
     nodes = screen(tree(), {SETTINGS})
-    labels = [text(n).lower() for n in nodes]
-    if not any(s == "worklog" or s.startswith("worklog ") for s in labels) or "allow from this source" not in labels:
+    def labels(n):
+        return " ".join((n.get("text", "")+" "+n.get("content-desc", "")).lower().split())
+    if not any(re.search(r"\bworklog\b", labels(n)) for n in nodes):
         return None
-    switches = [n for n in nodes if n.get("checkable") == "true" and
-                (n.get("class", "").endswith("Switch") or "switch" in n.get("resource-id", "")
-                 or text(n).lower() == "allow from this source")]
-    return switches[0] if len(switches) == 1 else None
+    if not any("install unknown apps" in labels(n) for n in nodes):
+        return None
+    captions=[n for n in nodes if "allow from this source" in labels(n)]
+    if not captions:
+        return None
+    caption=min(captions,key=lambda n:bounds(n)[3]-bounds(n)[1])
+    center=(bounds(caption)[1]+bounds(caption)[3])//2
+    toggles=[n for n in nodes if bounds(n)[1] <= center <= bounds(n)[3] and
+        (n.get("checkable")=="true" or n.get("class","").endswith("Switch") or
+         "switch" in n.get("resource-id", ""))]
+    return min(toggles,key=lambda n:bounds(n)[2]-bounds(n)[0]) if toggles else caption
+
+
+def allowed():
+    return "REQUEST_INSTALL_PACKAGES: allow" in sh("cmd appops get "+APP+" REQUEST_INSTALL_PACKAGES")
 
 
 def allow_source():
     stage("android_source_permission")
-    switch = until(source_switch, 50, "worklog_source_settings_missing")
-    if switch.get("checked") != "false":
+    switch = until(source_switch, 30, "worklog_source_settings_missing")
+    if switch.get("checked") == "true" or allowed():
         raise Stop("source_was_already_allowed")
     shot("android-source-before")
     tap(switch)
-    until(lambda: (n := source_switch()) is not None and n.get("checked") == "true",
-          35, "source_permission_not_confirmed")
+    def granted():
+        if allowed(): return True
+        n=source_switch()
+        return n is not None and n.get("checked")=="true"
+    until(granted, 20, "source_permission_not_confirmed")
     event("allowed_from_worklog_in_android_settings")
     shot("android-source-after")
     back()
@@ -406,7 +421,7 @@ def installer_button():
     for package in INSTALLERS:
         system = screen(nodes, {package})
         words = [text(n).lower() for n in system]
-        if "worklog" not in words:
+        if not any(re.search(r"\bworklog\b",w) for w in words):
             continue
         if not any("update" in s and ("app" in s or "worklog" in s) for s in words):
             continue
