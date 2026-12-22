@@ -79,6 +79,16 @@ device install -t "$apks/app-debug-androidTest.apk"
 status=0
 timeout 10m "$adb" -s "$serial" shell am instrument -w -r -e worklogUi yes \
     "$app.test/androidx.test.runner.AndroidJUnitRunner" | tr -d '\r' | tee "$out/tests.txt" || status=$?
+# Missing test discovery must not produce a green run with only a partial suite.
+for test_name in weekAndModelAreReachableWithoutPermissions liveStartBreakResumeFinishAndReopen \
+    workStartDialogCanBeCancelledWithoutWriting diagnosticsRequireOptInAndCanBeErased \
+    optionsShowInstalledVersionAndManualCheck testAppShowsNewStableVersionWithoutOfferingInstallation \
+    manualStartCorrectionAndUpdateRemainOneAuditableShift recoverOnEmptyDatabaseAndRejectDivergence; do
+    if ! grep -Fxq "INSTRUMENTATION_STATUS: test=$test_name" "$out/tests.txt"; then
+        echo "Missing required Android test: $test_name" >&2
+        status=1
+    fi
+done
 for file in ui-updates.png ui-update-available.png; do
     if device exec-out run-as "$app" cat "cache/$file" > "$tmp/$file" &&
        [[ "$(head -c 8 "$tmp/$file" | od -An -tx1 | tr -d ' \n')" == 89504e470d0a1a0a ]]; then

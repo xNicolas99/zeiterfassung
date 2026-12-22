@@ -2,23 +2,27 @@
 
 WorkLog führt ein persönliches Arbeitszeitkonto auf dem Gerät. Die Zeiterfassung braucht weder Anmeldung noch Netzwerk. Arbeitsbeginn, Pausen und Feierabend lassen sich direkt im Dashboard buchen. Projekte, Urlaub, Standorte, Berichte und verschlüsselte Sicherungen sind Teil derselben nativen Kotlin-App.
 
-**WorkLog v1.0.0-rc.2** · Android 9 oder neuer · Versionscode 3 · Vorabversion
+**WorkLog v1.0.0** · Android 9 oder neuer · Versionscode 4
 
-[**Test-APK herunterladen**](https://github.com/xNicolas99/zeiterfassung/releases/download/v1.0.0-rc.2/WorkLog-v1.0.0-rc.2.apk) · [Prüfsumme und Versionshinweise](https://github.com/xNicolas99/zeiterfassung/releases/tag/v1.0.0-rc.2)
+[**Stabile APK herunterladen**](https://github.com/xNicolas99/zeiterfassung/releases/download/v1.0.0/WorkLog.apk) · [SHA-256](https://github.com/xNicolas99/zeiterfassung/releases/download/v1.0.0/WorkLog.apk.sha256) · [Versionshinweise](https://github.com/xNicolas99/zeiterfassung/releases/tag/v1.0.0)
 
-Die Testfassung verwendet eine eigene Paket-ID und eine temporäre Testsignatur. Vor dem täglichen Einsatz insbesondere den [Prüfstand und die Grenzen](docs/STATUS.md) lesen. Bis zur Prüfung auf dem eigenen Gerät empfiehlt sich eine zusätzliche, unabhängige Aufzeichnung.
+Unter **Optionen → Updates → Auf Updates prüfen** sucht die App nach einer neueren stabilen Version. Die tägliche Prüfung ist standardmäßig aktiv. Android fragt vor der Installation nach. Vor dem täglichen Einsatz bitte den [Prüfstand und die Grenzen](docs/STATUS.md) lesen.
 
-## Wechsel von RC1
+## Wechsel von RC1 oder RC2
 
-RC1 und **WorkLog RC2** können parallel installiert bleiben. Beide verwalten getrennte Journale. In RC1 unter **Optionen → Sicherung & Wiederherstellung** ein eigenes Sicherungspasswort zweimal eingeben und **Sichern und Kopie speichern** wählen. Die Datei außerhalb der App ablegen. In der noch leeren RC2 zuerst dasselbe Passwort im ersten Feld eingeben, **Sicherungsdatei prüfen** und anschließend **Wiederherstellung bestätigen**. Auch eine offene Schicht wird mit ihrem Beginn übernommen. Vor der ersten neuen Buchung Zeiten und Saldo prüfen. Dann ausschließlich in RC2 weiterbuchen. Erinnerungen und Standorterkennung in RC1 bei Bedarf abschalten. Berechtigungen und Hintergrundzugriff in RC2 neu prüfen.
+Die Vorabversionen zeigen neue stabile Ausgaben an. Wegen der unterschiedlichen Paket-IDs erfolgt der erste Wechsel per Sicherung. Ein Zwischenschritt über RC2 entfällt.
+
+1. In der bisher genutzten App unter **Optionen → Sicherung & Wiederherstellung** ein eigenes Sicherungspasswort zweimal eingeben. **Sichern und Kopie speichern** wählen und die Datei außerhalb der App ablegen.
+2. **WorkLog.apk** neben der Vorabversion installieren. In der noch leeren stabilen App das Sicherungspasswort ins erste Feld eingeben. **Sicherungsdatei prüfen** wählen, die Datei öffnen und die Vorschau kontrollieren. Dann **Wiederherstellung bestätigen**.
+3. Vor der ersten neuen Buchung Zeiten, Saldo und eine eventuell laufende Schicht prüfen. Erst danach die Vorabversion bei Bedarf entfernen. Ausschließlich in der stabilen App weiterbuchen und Berechtigungen, Erinnerungen sowie Hintergrundzugriff prüfen.
 
 ## Einrichtung
 
-1. Die bereitgestellte **Test-APK** auf dem Telefon öffnen. Android benötigt gegebenenfalls die einmalige Freigabe zur Installation aus dieser Quelle. Installation bestätigen und diese Freigabe anschließend wieder entziehen. Alternativ per USB mit `adb install -r WorkLog-v1.0.0-rc.2.apk` installieren.
+1. **WorkLog.apk** auf dem Telefon öffnen. Android benötigt gegebenenfalls die einmalige Freigabe zur Installation aus dieser Quelle. Installation bestätigen und diese Freigabe anschließend wieder entziehen. Alternativ per USB mit `adb install -r WorkLog.apk` installieren.
 2. Unter **Heute → Einrichtung starten** die Arbeitswoche prüfen. Der Assistent bleibt unter **Optionen → Einrichtung & HyperOS** erreichbar. Bei einem Gerätewechsel zuerst die externe Sicherung in eine leere Installation einlesen.
 3. **Optionen → Wochenstunden** öffnen. Beispielsweise `37,5` oder `37:30` eingeben, Montag bis Freitag aktivieren und das Gültigkeitsdatum wählen. Das ergibt je 7 Stunden und 30 Minuten. Für ungleich lange Tage die Einzelwerte einschalten. Das Wochensoll ist dann deren Summe. Die Voreinstellung beträgt 40 Stunden in Schleswig-Holstein.
 4. Über **Optionen → Zeitkonto & Überträge** Kontobeginn und Anfangssaldo festlegen. Fehlt der Kontobeginn, gilt der erste Arbeitsbeginn, die erste manuelle Tagesart oder Kontobuchung, frühestens der jeweils älteste dieser Einträge. Bis dahin zeigt die App den heutigen Tag.
-5. Die erste [verschlüsselte Sicherung](docs/DATEN.md) außerhalb des Telefons speichern, prüfen und das Passwort separat verwahren. Die aktuelle Test-App hat eine eigene ID mit `.preview`. Sie kann neben der späteren Produktiv-App installiert werden. Eine Aktualisierung über eine anders signierte Installation ist ausgeschlossen. Vor einem Wechsel eine externe Sicherung anlegen und die Übernahme prüfen.
+5. Die erste [verschlüsselte Sicherung](docs/DATEN.md) außerhalb des Telefons speichern, prüfen und das Passwort separat verwahren.
 
 ### Arbeitsbeginn und Diagnose
 
@@ -59,6 +63,8 @@ bash scripts/check-app.sh
 
 Der lokale Check führt JVM-Tests, Android Lint und Debug-Build aus. Ausgabe unter `app/build/outputs/apk/debug/app-debug.apk`. Für den schreibenden UI-Test nur auf einem frischen, entbehrlichen Emulator `-Pandroid.testInstrumentationRunnerArguments.worklogUi=yes` ergänzen. Der Test lässt synthetische Buchungen im Testjournal stehen. Die übrigen Datenbanktests verwenden isolierte Testdatenbanken.
 
+Für einen Oberflächentest ohne angeschlossenes Telefon im [manuellen Android-Check](https://github.com/xNicolas99/zeiterfassung/actions/workflows/android-check.yml) **Run workflow** öffnen, `main` wählen und **Test the Android UI** aktivieren. Das Artefakt **WorkLog-UI** enthält das Testprotokoll und Bildschirmfotos vom Android-15-Emulator. [Voraussetzungen und Ausweichbetrieb auf GitHub](docs/CLOUD-SETUP.md#android-oberflächentests).
+
 Für eine lokale, nicht debuggierbare Test-APK mit der Endung `.preview` und dem lokalen Testschlüssel gelten diese zusätzlichen Schritte.
 
 ```bash
@@ -68,4 +74,4 @@ bash scripts/check-preview.sh app/build/outputs/apk/preview/app-preview.apk v1.0
 
 Der [Workflow für Vorabversionen](.github/workflows/preview.yml) erstellt einen Entwurf mit dem Testschlüssel des GitHub-Runners. Vor einem Wechsel zwischen lokalen und veröffentlichten Testpaketen immer eine externe Datensicherung anlegen. Weitere Hinweise zu [Testsignatur und Umzug](docs/RELEASES.md).
 
-Die Release-ID lautet `io.github.xnicolas99.zeiterfassung`. Der [produktive Workflow](.github/workflows/release.yml) bleibt bis zur Einrichtung und ausdrücklichen Freigabe gesperrt. Keine personenbezogenen Testdaten, APKs, Passwörter oder Signaturschlüssel in Git übernehmen.
+Die Release-ID lautet `io.github.xnicolas99.zeiterfassung`. Für v1.0.0 erfolgte die Signierung außerhalb von GitHub. Der reguläre [produktive Workflow](.github/workflows/release.yml) bleibt bis zur Einrichtung der geschützten Umgebung und ausdrücklichen Freigabe gesperrt. Keine personenbezogenen Testdaten, APKs, Passwörter oder Signaturschlüssel in Git übernehmen.

@@ -68,8 +68,10 @@ jobs:
       - name: Align unsigned APK
         run: |
           set -euo pipefail
-          sdkmanager 'build-tools;36.0.0'
           tools="$ANDROID_HOME/build-tools/36.0.0"
+          if [[ ! -x "$tools/zipalign" || ! -x "$tools/apksigner" || ! -x "$tools/aapt2" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" 'build-tools;36.0.0'
+          fi
           "$tools/zipalign" -P 16 4 app-release-unsigned.apk aligned.apk
           echo "$tools" >> "$GITHUB_PATH"
       - name: Sign on isolated runner
