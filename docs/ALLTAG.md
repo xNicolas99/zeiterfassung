@@ -6,8 +6,20 @@ Lege unter **Optionen → Wochenstunden** zuerst Arbeitswoche, Feiertagsregion u
 
 1. Tippe auf **Heute → Arbeit beginnen**. Die Anzeige zeigt die Nettozeit des aktuellen Kalendertags.
 2. Tippe für jede tatsächliche Unterbrechung auf **Pause beginnen** und bei Rückkehr auf **Pause beenden**. Es gibt keinen pauschalen Pausenabzug.
-3. **Feierabend** schließt den Abschnitt auch bei laufender Pause. Bei einer geteilten Schicht kannst du danach am selben Tag wieder anfangen. Für eine Nachtschicht brauchst du um Mitternacht keine zusätzliche Buchung. Die Tagesstatistik teilt Stunden und Pausen an der Tagesgrenze auf. Hinweise zur Schichtlänge und zu fehlenden Pausen berücksichtigen den gesamten Abschnitt vom Arbeitsbeginn bis zum Feierabend. Eine Pause vor Mitternacht zählt also auch nach Mitternacht für dieselbe Schicht.
+3. **Feierabend** schließt den Abschnitt auch bei laufender Pause. Bei einer geteilten Schicht kannst du danach am selben Tag wieder anfangen. Für eine Nachtschicht brauchst du um Mitternacht keine zusätzliche Buchung. Die Tagesstatistik teilt Stunden und Pausen an der Tagesgrenze auf.
 4. Über **Kalender → Zeitachse & Korrekturen** kannst du den ausgewählten Tag prüfen. Falsch erfasste Buchungen lassen sich berichtigen. Die früheren Fassungen bleiben im Journal.
+
+### Hinweise bei mehreren Abschnitten
+
+Für die Hinweise zu langen Tagen und fehlenden Pausen zählt WorkLog mehrere Abschnitte zusammen, wenn zwischen Feierabend und dem nächsten Beginn weniger als die eingestellte Ruhezeit liegt. Das gilt auch bei einem Unternehmenswechsel und über Mitternacht. Unter **Optionen → Arbeitszeithinweise → Ruhe in Stunden** sind elf Stunden voreingestellt. Ab genau dieser Grenze beginnt für die Hinweise ein neuer Arbeitstag.
+
+Die Lücke zählt für die Pausenprüfung mit. Im Journal, in der Tagesstatistik und im Zeitkonto bleiben die tatsächlichen Buchungen unverändert. Die Ruhezeit prüft WorkLog beim ersten Arbeitsbeginn des Kalendertags.
+
+| Gebuchte Abschnitte | Hinweise mit den voreingestellten Grenzen |
+|---|---|
+| 08–14 Uhr und 14–20 Uhr | Langer Arbeitstag und fehlende Pause |
+| 07–12 Uhr und 12:10–18 Uhr | Langer Arbeitstag und zu kurze Pause |
+| 08–12 Uhr und 13–17 Uhr | Die Stunde dazwischen reicht als Pause aus. |
 
 ### Arbeitsbeginn vergessen oder falsch erfasst
 

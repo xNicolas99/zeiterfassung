@@ -1,5 +1,14 @@
 # Anforderungsliste und Prüfung
 
+## Nachprüfung von Pull Request 6
+
+Der [Android-Check](https://github.com/xNicolas99/zeiterfassung/actions/runs/51084095228) für den [Entwicklungsstand `635e592`](https://github.com/xNicolas99/zeiterfassung/commit/635e592b721075e05171f1bdc33e695725ee0fb1) bestand alle 33 Tests auf dem Android-15-Emulator. Die folgenden Ausschnitte stammen aus dem Test der Jahresstatistik mit 320 dp Breite und synthetischen Daten.
+
+- [Jahresstatistik bei 150 % Schriftgröße](images/jahresstatistik-150.png) zeigt „Haben / Soll“ über der Stundenangabe.
+- [Monatsbalken bei 200 % Schriftgröße](images/monate-200.png) zeigt alle zwölf Monatsnamen, jeweils in einer Zeile.
+
+Die Android-Tests prüfen die Anfragen an das Geofencing-SDK nach einer Abfahrt und während eines laufenden Besuchs. Für die tatsächliche Zustellung der Signale beim Öffnen kurz nach Ankunft steht die [Geräteprüfung](STANDORTE.md#prüfung-auf-einem-echten-gerät) aus. Alle 136 JVM-Tests bestanden in Europe/Berlin, UTC und America/New_York, darunter die [Fälle für mehrere Abschnitte](ALLTAG.md#hinweise-bei-mehreren-abschnitten).
+
 ## Version 1.0.1 · Versionscode 5
 
 Die [Änderungsübersicht](1.0.1.md) ordnet die Korrekturen den 38 Befunden aus der Prüfung der Version 1.0.0 zu. Der [Wechsel von 1.0.0 auf 1.0.1](https://github.com/xNicolas99/zeiterfassung/actions/runs/51068901328) mit Live-Abruf, Download und Android-Bestätigung verlief auf dem Android-15-Emulator erfolgreich. Die Testschicht lief nach acht Sekunden Update-Pause weiter. Ältere Prüfstände beschreiben die damaligen Versionen.

@@ -20,7 +20,9 @@ Die Google Play-Dienste unterstützen bis zu 100 aktive Geofences pro App und Ge
 
 Die Erkennung nutzt den Geofencing-Dienst mit einer Verweildauer von zwei Minuten und einem Signal beim Verlassen. Das verringert Meldungen bei kurzem Vorbeifahren. Die erste Meldung kann deutlich nach dem Betreten eintreffen. WorkLog zieht die Verweildauer nicht pauschal ab. Es zeigt Messzeit und Empfang getrennt an. Fehlt die Messung, ist nur die Empfangszeit verfügbar. Alle Besuchszeiten sind Schätzungen.
 
-Beim erneuten Öffnen fordert WorkLog für unveränderte Arbeitsorte ohne zwischenzeitlichen Neustart oder erkannte Unterbrechung keine weitere Ankunftsmeldung für den laufenden Aufenthalt an. Für neue oder geänderte Orte, nach einem Neustart oder einer erkannten Unterbrechung kann die Registrierung eine erste Meldung auslösen. Spätere Ankünfte und Abfahrten bleiben aktiviert.
+Öffnest du WorkLog vor der ersten Ankunftsmeldung oder nach einer erkannten Abfahrt, fordert die App bei der Registrierung erneut eine Ankunft nach der Verweildauer an. Sie prüft jeden Ort einzeln. Nur bei einem bereits registrierten, unveränderten Ort mit einer offenen Ankunft aus den letzten 24 Stunden entfällt diese erste Meldung. Seit der Ankunft darf es weder einen Geräteneustart noch eine erkannte Unterbrechung gegeben haben. Spätere Ankünfte und Abfahrten bleiben aktiviert.
+
+Für den Hinweis **Abweichende Ankunft** vergleicht WorkLog den ersten Arbeitsbeginn des Kalendertags mit der frühesten Ankunft oder dem frühesten importierten Besuch an diesem Tag zwischen dem vorherigen Feierabend und dem Ende des ersten Abschnitts. Eine erneute Ankunft um 09:55 Uhr verdeckt daher eine Ankunft um 08:00 Uhr vor Arbeitsbeginn um 10:00 Uhr nicht. Besuche während der vorherigen Nachtschicht bleiben außen vor.
 
 Bei einem bestätigten Arbeitsbeginn am erkannten Ort übernimmt WorkLog die Arbeitsart aus dem Profil nur bei eindeutiger Übereinstimmung von Ort und Unternehmen. Andernfalls gilt „Arbeit“. Das verhindert beispielsweise, dass eine bestätigte Ankunft im Büro als Homeoffice gebucht wird.
 
@@ -57,6 +59,7 @@ Die **private Spur** ist standardmäßig aus. Bei Aktivierung versucht WorkManag
 
 - Bei fehlender Berechtigung und deaktiviertem Standort die Diagnose prüfen. Danach den Standort gestatten und die Registrierung erneut kontrollieren.
 - Einen Bereich betreten, mehrere Minuten bleiben und verlassen. Empfang, Messzeit und tatsächliche Abweichung vergleichen. Während der Prüfung keine Arbeitszeit bestätigen und das unveränderte Stundenkonto kontrollieren.
-- Einen zweiten Besuch testen. Uhrzeit manuell ändern, Erinnerung verschieben und ignorieren. Eine Bestätigung auf ihre Herkunft im Journal prüfen.
+- Nach der erkannten Abfahrt denselben Ort erneut betreten. WorkLog innerhalb der ersten zwei Minuten öffnen, mehrere Minuten bleiben und im Diagnoseprotokoll nach der Ankunft sehen. WorkLog während des Aufenthalts erneut öffnen und auf doppelte Ankünfte prüfen. Beim Verlassen die Abfahrt prüfen. Bei einer laufenden, zum Ort passenden Schicht sollte auch die aktivierte Feierabendfrage erscheinen.
+- Uhrzeit manuell ändern, Erinnerung verschieben und ignorieren. Eine Bestätigung auf ihre Herkunft im Journal prüfen.
 - Nach Neustart, Entzug der Hintergrundberechtigung, im Energiesparmodus und nach Rückkehr aus dem Funkloch erneut prüfen.
 - Die private Spur einschalten, Messlücken prüfen, einen Bericht ohne Standortfreigabe erstellen und die Spur wieder ausschalten. Diese Schritte benötigen reale Dienste und ersetzen keine Prüfung direkt unter HyperOS.
