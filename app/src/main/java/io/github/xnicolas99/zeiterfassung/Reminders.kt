@@ -13,6 +13,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.SystemClock
+import android.provider.Settings
 import android.view.View
 import android.widget.RemoteViews
 import androidx.compose.material3.Slider
@@ -22,7 +24,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.core.app.NotificationCompat
 import androidx.work.*
 import kotlinx.coroutines.*
-import java.time.LocalDateTime
 import java.util.concurrent.TimeUnit
 import kotlin.math.roundToInt
 
@@ -168,20 +169,22 @@ class ReminderWorker(context: Context, params: WorkerParameters) : CoroutineWork
         val ctx = applicationContext
         if (!ctx.canNotify()) return@withContext Result.success()
         val p = prefs(ctx)
-        val now = LocalDateTime.now()
-        val today = now.toLocalDate()
-        val ms = System.currentTimeMillis()
         val rows = ledger(ctx).rows()
-        val d = day(rows, today, ms)
         val state = status(rows)
-        val pause = rows.active().filter { it.kind == "PAUSE" }.maxOfOrNull { it.at }
+        val clock = rows.clocks().lastOrNull()
+        val boot = Settings.Global.getInt(ctx.contentResolver, Settings.Global.BOOT_COUNT, -1)
+        val ms = liveNow(clock?.takeIf { state != "OFF" }, System.currentTimeMillis(), SystemClock.elapsedRealtime(), boot)
+        val now = ms.local()
+        val today = now.toLocalDate()
+        val d = day(rows, today, ms)
+        val pause = clock?.takeIf { it.kind == "PAUSE" }?.at
         val yesterday = day(rows, today.minusDays(1), ms)
         val backupDue = rows.isNotEmpty() && ms - p.getLong("lastBackup", rows.first().recorded) >= 86400000
         val reminders = dueReminders(today, now.hour, p.getInt("noticeStart", 9), p.getInt("noticeEnd", 18),
             state, d.net, d.target, d.credit, d.start != null, pause?.takeIf { ms - it >= 3600000 },
             yesterday.start != null && yesterday.end == null,
             ctx.enabled(Nudge.WARNING) && warnings(rows, today).isNotEmpty(), backupDue)
-        reminders.forEach { ctx.remind(it) }
+        reminders.forEach { ctx.remind(it.copy(at = it.at ?: ms)) }
         Result.success()
     }
 }

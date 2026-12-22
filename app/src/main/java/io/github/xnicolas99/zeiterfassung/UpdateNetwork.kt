@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
+import android.net.Network
 import android.net.NetworkCapabilities
 import androidx.work.*
 import kotlinx.coroutines.*
@@ -39,12 +40,13 @@ private class HttpProblem(val status: Int) : IOException()
 private class WifiUnavailable : IOException()
 
 private fun <T> request(
-    url: String, etag: String? = null,
+    url: String, etag: String? = null, network: Network? = null,
     handle: (HttpsURLConnection) -> T
 ): T {
     var target = URI.create(url)
     repeat(4) {
-        val conn = target.toURL().openConnection() as HttpsURLConnection
+        val address = target.toURL()
+        val conn = (network?.openConnection(address) ?: address.openConnection()) as HttpsURLConnection
         conn.instanceFollowRedirects = false
         conn.useCaches = false
         conn.connectTimeout = 12_000
@@ -103,26 +105,33 @@ private fun inspectRelease(p: SharedPreferences): VerifiedMetadata? {
             val release = parseRelease(index)
             val manifest = request(release.manifestUrl) { it.boundedJson(16384) }
             val metadata = parseMetadata(release, manifest)
-            p.edit().putString(RELEASE, index.toString()).putString(METADATA, manifest.toString())
-                .putString(ETAG, conn.getHeaderField("ETag")).apply()
+            val change = p.edit().putString(RELEASE, index.toString()).putString(METADATA, manifest.toString())
+                .putString(ETAG, conn.getHeaderField("ETag"))
+            if (prior?.sha256 != metadata.sha256) change.remove(DOWNLOAD_NOTICE)
+            change.apply()
             metadata
         }
-    } catch (e: HttpProblem) {
-        if (e.status != 404) throw e
-        p.edit().remove(RELEASE).remove(METADATA).remove(ETAG).apply()
-        null
+    } catch (e: Exception) {
+        // Keep the last known release while offline. Retire revoked or malformed publications.
+        if (e is IOException && (e !is HttpProblem || e.status !in listOf(404, 410))) throw e
+        p.edit().remove(RELEASE).remove(METADATA).remove(ETAG).remove(DOWNLOAD_NOTICE).apply()
+        if (e is HttpProblem) null else throw e
     }
 }
 
-internal fun Context.updateApk(target: VerifiedMetadata) =
-    File(cacheDir, "worklog-${target.sha256}.apk")
+private val Context.updateDir get() = File(cacheDir, "updates")
 
-private fun Context.checkNetwork() {
-    if (!prefs(this).getBoolean(WIFI, true)) return
+internal fun Context.updateApk(target: VerifiedMetadata) =
+    File(updateDir, "${target.sha256}.apk")
+
+private fun Context.wifiNetwork(): Network? {
+    if (!prefs(this).getBoolean(WIFI, true)) return null
     val cm = getSystemService(ConnectivityManager::class.java)!!
-    if (cm.getNetworkCapabilities(cm.activeNetwork)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) != true) {
-        throw WifiUnavailable()
-    }
+    val route = cm.activeNetwork ?: throw WifiUnavailable()
+    val caps = cm.getNetworkCapabilities(route) ?: throw WifiUnavailable()
+    if (!caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+        caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) throw WifiUnavailable()
+    return route
 }
 
 @Suppress("DEPRECATION")
@@ -139,17 +148,24 @@ private fun Context.downloadApk(
     target: VerifiedMetadata, progress: (Int) -> Unit
 ) {
     require(packageName == APP_ID && target.isNewer(BuildConfig.VERSION_CODE.toLong()))
-    checkNetwork()
+    // Pin each redirect to the selected Wi-Fi network. Losing it must never move a transfer to cellular.
+    val route = wifiNetwork()
     val destination = updateApk(target)
-    val tmp = File.createTempFile("worklog-", ".apk", cacheDir)
+    check(updateDir.isDirectory || updateDir.mkdirs())
+    updateDir.listFiles()?.filter { it != destination && it.extension == "apk" }?.forEach { it.delete() }
+    val tmp = File.createTempFile("worklog-", ".apk", updateDir)
     try {
-        request(target.release.apkUrl) { conn ->
+        request(target.release.apkUrl, network = route) { conn ->
             require(conn.responseCode == 200)
             require(conn.contentLengthLong == -1L || conn.contentLengthLong == target.release.size)
             conn.inputStream.use { stream ->
                 tmp.outputStream().use { out ->
+                    var last = -1
                     copyVerified(stream, out, target) {
-                        checkNetwork()
+                        if (it != last) {
+                            if (wifiNetwork()?.let { active -> active != route } == true) throw WifiUnavailable()
+                            last = it
+                        }
                         progress(it)
                     }
                     out.fd.sync()

@@ -35,12 +35,14 @@ fun UpdatePage() {
         onDispose { p.unregisterOnSharedPreferenceChangeListener(listener) }
     }
     val target = remember(changing) { p.cachedUpdate() }
+    val lastCheck = remember(changing) { p.getString(CHECK_NOTICE, null) }
+    val lastDownload = remember(changing) { p.getString(DOWNLOAD_NOTICE, null) }
     Panel("App-Version") {
         Text("Installiert · ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
         if (context.packageName != APP_ID) {
             Text("Testversion mit eigener Paket-ID. Produktive Updates lassen sich nur über die signierte Ausgabe installieren.")
         }
-        Text(p.getString(CHECK_NOTICE, null) ?: "Bei der Prüfung wird eine Verbindung zu GitHub hergestellt.")
+        Text(lastCheck ?: "Bei der Prüfung wird eine Verbindung zu GitHub hergestellt.")
         if (checking) {
             LinearProgressIndicator()
             Text("Suche nach stabilen Versionen …")
@@ -65,7 +67,7 @@ fun UpdatePage() {
                     Text("Prüfe APK und erstelle eine verschlüsselte Sicherung …")
                     LinearProgressIndicator()
                 } else {
-                    p.getString(DOWNLOAD_NOTICE, null)?.let { Text(it) }
+                    lastDownload?.let { Text(it) }
                     if (file.exists() && file.length() == target.release.size) {
                         Text("Unter Sicherung muss das Passwort für automatische Sicherungen gespeichert sein. Android verlangt eine Freigabe für diese Quelle und die Bestätigung der Installation.")
                         Action("Installation vorbereiten") {
