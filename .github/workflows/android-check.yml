@@ -2,6 +2,12 @@ name: Android check (manual)
 
 on:
   workflow_dispatch:
+    inputs:
+      check_variants:
+        description: Also lint and build preview and unsigned release APKs without publishing
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -12,10 +18,10 @@ concurrency:
 
 jobs:
   check:
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.repository == 'xNicolas99/zeiterfassung' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && fromJSON('["self-hosted","Linux","X64","zeiterfassung"]') || 'ubuntu-latest' }}
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Require initialized app
@@ -24,16 +30,25 @@ jobs:
             echo "::error::Implement the Android app and commit its verified wrapper before running this workflow."
             exit 1
           }
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: '17'
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
       - name: Prepare Android SDK
         run: bash scripts/setup-android.sh --accept-licenses
       - name: Run unit tests, lint and debug build
         run: bash scripts/check-app.sh
-      - uses: actions/upload-artifact@v4
+      - name: Check preview and unsigned release APKs without publishing
+        if: inputs.check_variants
+        shell: bash
+        run: |
+          set -euo pipefail
+          source scripts/android-env.sh
+          bash ./gradlew --no-daemon :app:lintPreview :app:assemblePreview :app:lintRelease :app:assembleRelease
+          test -s app/build/outputs/apk/preview/app-preview.apk
+          test -s app/build/outputs/apk/release/app-release-unsigned.apk
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: success()
         with:
           name: WorkLog-debug

@@ -19,7 +19,7 @@ defaults:
 jobs:
   check:
     if: github.repository == 'xNicolas99/zeiterfassung' && github.ref_type == 'tag' && contains(github.ref_name, '-rc.')
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux, X64, zeiterfassung]
     timeout-minutes: 45
     outputs:
       revision: ${{ steps.tag.outputs.revision }}
