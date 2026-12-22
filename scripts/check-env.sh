@@ -10,7 +10,7 @@ echo "ANDROID_HOME=$ANDROID_HOME"
 echo "GRADLE_HOME=$GRADLE_HOME"
 if java -version 2>&1 | grep -Eq 'version "17([."]|$)'; then echo 'OK: JDK 17'; else echo 'MISSING: JDK 17' >&2; failed=1; fi
 check test -x "$WORKLOG_SDKMANAGER"
-check test -f "$ANDROID_HOME/platforms/android-$WORKLOG_SDK_API/android.jar"
+check test -f "$ANDROID_HOME/platforms/android-${WORKLOG_SDK_API}.0/android.jar"
 check test -x "$ANDROID_HOME/build-tools/$WORKLOG_BUILD_TOOLS/apksigner"
 check test -x "$ANDROID_HOME/build-tools/$WORKLOG_BUILD_TOOLS/zipalign"
 check test -x "$ANDROID_HOME/platform-tools/adb"
