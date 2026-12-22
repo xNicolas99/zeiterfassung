@@ -108,11 +108,14 @@ fun Hint(text: String) {
     Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun PairLine(label: String,value: String) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(label,Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(value,fontWeight = FontWeight.SemiBold)
+fun PairLine(label: String, value: String) {
+    // Measure both texts at their natural width. Move the value below the label
+    // before a long duration can squeeze the label down to individual letters.
+    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(label, Modifier.padding(end = 12.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(value, fontWeight = FontWeight.SemiBold)
     }
 }
 

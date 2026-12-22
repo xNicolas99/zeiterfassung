@@ -103,13 +103,15 @@ for test_name in weekAndModelAreReachableWithoutPermissions liveStartBreakResume
     vacationOpensMatchingYearAndReport draftSurvivesRecreationAndDiscardNeedsConfirmation \
     cancellingPermissionKeepsCoordinatesAndShowsNextStepAboveAddress setupLinksEachNotificationChannelSeparately \
     mapCenterSupportsKeyboardAndAccessibilityWithoutOpeningOnlineMap \
+    annualStatisticsKeepLabelAndHoursIntactAt320DpAndLargeText normalWidthKeepsHoursBesideLabel \
+    longValuesWrapWithoutTruncatingEitherDuration veryLargeTextKeepsLabelReadable \
     manualStartCorrectionAndUpdateRemainOneAuditableShift recoverOnEmptyDatabaseAndRejectDivergence; do
     if ! grep -Fxq "INSTRUMENTATION_STATUS: test=$test_name" "$out/tests.txt"; then
         echo "Missing required Android test: $test_name" >&2
         status=1
     fi
 done
-for file in ui-updates.png ui-update-available.png; do
+for file in ui-updates.png ui-update-available.png ui-annual.png; do
     if device exec-out run-as "$app" cat "cache/$file" > "$tmp/$file" &&
        [[ "$(head -c 8 "$tmp/$file" | od -An -tx1 | tr -d ' \n')" == 89504e470d0a1a0a ]]; then
         mv "$tmp/$file" "$out/"
