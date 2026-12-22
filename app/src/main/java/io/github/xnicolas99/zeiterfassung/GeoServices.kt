@@ -1,0 +1,356 @@
+package io.github.xnicolas99.zeiterfassung
+
+import android.Manifest.permission.*
+import android.annotation.SuppressLint
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.location.Location
+import android.location.LocationManager
+import android.os.Build
+import android.util.AtomicFile
+import androidx.work.*
+import com.google.android.gms.location.CurrentLocationRequest
+import com.google.android.gms.location.Geofence
+import com.google.android.gms.location.GeofencingEvent
+import com.google.android.gms.location.GeofencingRequest
+import com.google.android.gms.location.LocationServices
+import com.google.android.gms.location.Priority
+import com.google.android.gms.tasks.CancellationTokenSource
+import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.tasks.await
+import org.json.JSONObject
+import java.io.File
+import java.util.concurrent.TimeUnit
+
+internal fun Context.canLocate(background: Boolean) =
+    checkSelfPermission(ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED &&
+        (!background || Build.VERSION.SDK_INT < 29 ||
+            checkSelfPermission(ACCESS_BACKGROUND_LOCATION) == PackageManager.PERMISSION_GRANTED)
+
+internal fun Context.locationOn() = getSystemService(LocationManager::class.java)?.isLocationEnabled == true
+
+private val geoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+private val eventLock = Mutex()
+private val registrationLock = Mutex()
+private const val CHANNEL = "workplace"
+private const val TRACK = "private-track"
+private const val NOTICE = 45021
+private const val ACTION = "io.github.xnicolas99.zeiterfassung.GEOFENCE"
+
+private fun Location.fix() = PointFix(latitude, longitude, time, accuracy.takeIf { hasAccuracy() }?.toDouble())
+
+@SuppressLint("MissingPermission")
+internal suspend fun currentFix(context: Context, background: Boolean): PointFix? {
+    if (!context.canLocate(background) || !context.locationOn()) return null
+    val token = CancellationTokenSource()
+    return try {
+        val request = CurrentLocationRequest.Builder()
+            .setPriority(if (background) Priority.PRIORITY_BALANCED_POWER_ACCURACY else Priority.PRIORITY_HIGH_ACCURACY)
+            .setMaxUpdateAgeMillis(30_000).setDurationMillis(30_000).build()
+        LocationServices.getFusedLocationProviderClient(context)
+            .getCurrentLocation(request, token.token).await()?.fix()?.takeIf {
+                it.valid() && System.currentTimeMillis() - it.time in 0L..60_000L
+            }
+    } finally {
+        token.cancel()
+    }
+}
+
+/** Enqueue durable work, including after device boot when a receiver may exit immediately. */
+fun registerPlaces(context: Context) {
+    val wm = WorkManager.getInstance(context)
+    val settings = prefs(context)
+    wm.enqueueUniqueWork("place-registration", ExistingWorkPolicy.REPLACE,
+        OneTimeWorkRequestBuilder<RegisterPlacesWorker>().build())
+    if (settings.getBoolean("privateTrack", false)) {
+        val minutes = settings.getInt("trackMinutes", 60).coerceIn(15, 1440)
+        wm.enqueueUniquePeriodicWork(TRACK, ExistingPeriodicWorkPolicy.UPDATE,
+            PeriodicWorkRequestBuilder<TrackWorker>(minutes.toLong(), TimeUnit.MINUTES).build())
+    } else {
+        wm.cancelUniqueWork(TRACK)
+        val app = context.applicationContext
+        geoScope.launch { runCatching { PrivateTrace.samples(app) } }
+    }
+}
+
+class RegisterPlacesWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    @SuppressLint("MissingPermission", "MutableImplicitPendingIntent")
+    override suspend fun doWork(): Result = registrationLock.withLock {
+        val ctx = applicationContext
+        val settings = prefs(ctx)
+        fun report(message: String) {
+            settings.edit().putString("geoHealth", message).putLong("geoCheck", System.currentTimeMillis()).apply()
+        }
+        try {
+            val enabled = settings.getBoolean("geofencing", false)
+            val previous = settings.getStringSet("activeFenceIds", emptySet()).orEmpty()
+            val places = if (enabled) workplaces(ledger(ctx).rows()).filter { it.enabled }.take(100) else emptyList()
+            if (previous.isEmpty() && places.isEmpty()) {
+                report(if (enabled) "Keine aktiven Arbeitsorte" else "Ausgeschaltet")
+                return@withLock Result.success()
+            }
+            val client = LocationServices.getGeofencingClient(ctx)
+            val stale = previous - places.map { it.id }.toSet()
+            if (stale.isNotEmpty()) client.removeGeofences(stale.toList()).await()
+            if (places.isEmpty()) {
+                settings.edit().remove("activeFenceIds").apply()
+                report(if (enabled) "Keine aktiven Arbeitsorte" else "Ausgeschaltet")
+                return@withLock Result.success()
+            }
+            if (!ctx.canLocate(true)) {
+                report("Genauer Standort im Hintergrund fehlt")
+                return@withLock Result.success()
+            }
+            if (!ctx.locationOn()) {
+                report("Gerätestandort deaktiviert")
+                return@withLock Result.success()
+            }
+            val request = GeofencingRequest.Builder()
+                .setInitialTrigger(GeofencingRequest.INITIAL_TRIGGER_DWELL)
+                .addGeofences(places.map {
+                    Geofence.Builder().setRequestId(it.id)
+                        .setCircularRegion(it.lat, it.lon, it.radius.toFloat())
+                        .setTransitionTypes(Geofence.GEOFENCE_TRANSITION_DWELL or Geofence.GEOFENCE_TRANSITION_EXIT)
+                        .setLoiteringDelay(120_000).setExpirationDuration(Geofence.NEVER_EXPIRE).build()
+                }).build()
+            // Google Play services adds the transition extras. The explicit receiver is not exported.
+            val pending = PendingIntent.getBroadcast(ctx, 71, Intent(ctx, FenceReceiver::class.java).setAction(ACTION),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE)
+            client.addGeofences(request, pending).await()
+            settings.edit().putStringSet("activeFenceIds", places.map { it.id }.toSet()).apply()
+            report("${places.size} Arbeitsorte bei Google Play-Diensten registriert")
+            Result.success()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            report("Registrierung fehlgeschlagen. Berechtigungen und Google Play-Dienste prüfen.")
+            if (runAttemptCount < 3) Result.retry() else Result.failure()
+        }
+    }
+}
+
+private fun BroadcastReceiver.receiveAsync(ctx: Context, block: suspend () -> Unit) {
+    val pending = goAsync()
+    geoScope.launch {
+        try {
+            block()
+        } catch (_: Exception) {
+            prefs(ctx).edit().putString("geoHealth", "Standortaktion fehlgeschlagen. Zeitachse prüfen.").apply()
+        } finally {
+            pending.finish()
+        }
+    }
+}
+
+class FenceReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val received = System.currentTimeMillis()
+        if (intent.action != ACTION || !prefs(context).getBoolean("geofencing", false)) return
+        val report = GeofencingEvent.fromIntent(intent) ?: return
+        if (report.hasError()) {
+            prefs(context).edit().putString("geoHealth", "Standortdienst unterbrochen (${report.errorCode})")
+                .putLong("geoCheck", received).apply()
+            registerPlaces(context)
+            return
+        }
+        val transition = when (report.geofenceTransition) {
+            Geofence.GEOFENCE_TRANSITION_DWELL -> "ENTER"
+            Geofence.GEOFENCE_TRANSITION_EXIT -> "EXIT"
+            else -> return
+        }
+        val fix = report.triggeringLocation?.fix()
+        val at = fix?.time?.takeIf { it in 1..received } ?: received
+        val targets = report.triggeringGeofences.orEmpty().map { it.requestId }
+        receiveAsync(context) {
+            eventLock.withLock {
+                val log = ledger(context)
+                val rows = log.rows()
+                val active = rows.active()
+                val places = workplaces(rows).filter { it.enabled && it.id in targets }
+                for (p in places) {
+                    if (!prefs(context).getBoolean("geofencing", false) || !context.canLocate(true)) break
+                    val last = active.lastOrNull { it.kind == "GEO" && it.source == "Geofence" && it.str("placeId") == p.id }
+                    val recent = last?.at ?: 0L
+                    if (!acceptFence(last?.str("event"), recent, transition, at)) {
+                        if (at < recent) {
+                            prefs(context).edit().putString("geoHealth", "Verspätete Messung verworfen. Zeitachse prüfen.")
+                                .putLong("geoCheck", received).apply()
+                        }
+                        continue
+                    }
+                    val uncertain = uncertainFence(p, fix, received, recent) ||
+                        (fix != null && if (transition == "ENTER") p.distance(fix) > p.radius else p.distance(fix) < p.radius)
+                    val data = JSONObject().put("placeId", p.id).put("place", p.name).put("company", p.company)
+                        .put("event", transition).put("received", received).put("estimated", true)
+                        .put("uncertain", uncertain)
+                    if (fix != null && fix.valid()) {
+                        data.put("lat", fix.lat).put("lon", fix.lon).put("measured", fix.time)
+                        fix.accuracy?.takeIf { it.isFinite() }?.let { data.put("accuracy", it) }
+                    }
+                    val geo = log.put("GEO", at, data, source = "Geofence")
+                    if (!uncertain) askToClock(context, geo, rows)
+                }
+            }
+        }
+    }
+}
+
+private fun Entry.starting() = str("event") == "ENTER"
+
+internal fun pendingFence(ctx: Context, rows: List<Entry>): Entry? {
+    val geo = rows.lastOrNull { it.kind == "GEO" && it.source == "Geofence" } ?: return null
+    if (geo.deleted || System.currentTimeMillis() - geo.at !in 0L..43_200_000L) return null
+    if (prefs(ctx).getString("skipFence", "") == geo.id || rows.any {
+            it.seq > geo.seq && it.kind in setOf("START", "END")
+        }) return null
+    return geo.takeIf { it.starting() == (status(rows) == "OFF") }
+}
+
+private fun askToClock(ctx: Context, geo: Entry, rows: List<Entry>) {
+    if (Build.VERSION.SDK_INT >= 33 && ctx.checkSelfPermission(POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
+    val start = geo.starting()
+    val settings = prefs(ctx)
+    if (!settings.getBoolean(if (start) "locEnter" else "locExit", true) || !settings.getBoolean("geofencing", false)) return
+    if (start != (status(rows) == "OFF")) return
+    val manager = ctx.getSystemService(NotificationManager::class.java) ?: return
+    if (!manager.areNotificationsEnabled()) return
+    manager.createNotificationChannel(NotificationChannel(CHANNEL, "Ankunft und Abfahrt", NotificationManager.IMPORTANCE_DEFAULT))
+    val open = PendingIntent.getActivity(ctx, 451,
+        Intent(ctx, MainActivity::class.java).putExtra("page", "Standorte").putExtra("at", geo.at)
+            .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    fun act(action: String) = PendingIntent.getBroadcast(ctx, geo.seq.toInt(),
+        Intent(ctx, FenceActionReceiver::class.java).setAction(action).putExtra("id", geo.id),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    val hhmm = stamp(geo.at).substringAfter(' ').take(5)
+    val message = if (start)
+        "Du bist gegen $hhmm Uhr an deinem Arbeitsort angekommen. Möchtest du deine Arbeitszeit starten?"
+    else "Du hast deinen Arbeitsort verlassen. Möchtest du deine Arbeitszeit beenden?"
+    val locked = settings.getBoolean("lock", false)
+    val text = if (locked) "WorkLog zum Prüfen öffnen" else message
+    val builder = Notification.Builder(ctx, CHANNEL)
+        .setContentTitle(if (locked) "WorkLog" else geo.str("place"))
+        .setContentText(text).setStyle(Notification.BigTextStyle().bigText(text))
+        .setVisibility(Notification.VISIBILITY_SECRET)
+        .setSmallIcon(android.R.drawable.ic_menu_mylocation).setContentIntent(open)
+        .setDeleteIntent(act("ignore")).setAutoCancel(true).setTimeoutAfter(43_200_000L)
+    if (!locked) {
+        builder.addAction(Notification.Action.Builder(null, "$hhmm bestätigen", act("detected")).build())
+        builder.addAction(Notification.Action.Builder(null, if (start) "Jetzt starten" else "Jetzt beenden", act("now")).build())
+        builder.addAction(Notification.Action.Builder(null, "Weitere Optionen", open).build())
+    }
+    manager.notify(NOTICE, builder.build())
+}
+
+internal fun dismissFence(ctx: Context, id: String, later: Boolean = false) {
+    ctx.getSystemService(NotificationManager::class.java)?.cancel(NOTICE)
+    val wm = WorkManager.getInstance(ctx)
+    if (later) {
+        wm.enqueueUniqueWork("fence-snooze", ExistingWorkPolicy.REPLACE,
+            OneTimeWorkRequestBuilder<FenceReminderWorker>().setInitialDelay(15, TimeUnit.MINUTES)
+                .setInputData(workDataOf("id" to id)).build())
+        ctx.tell("Erinnerung frühestens in 15 Minuten")
+    } else {
+        prefs(ctx).edit().putString("skipFence", id).apply()
+        wm.cancelUniqueWork("fence-snooze")
+    }
+}
+
+class FenceReminderWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result {
+        val rows = ledger(applicationContext).rows()
+        pendingFence(applicationContext, rows)?.takeIf { it.id == inputData.getString("id") }?.let {
+            askToClock(applicationContext, it, rows)
+        }
+        return Result.success()
+    }
+}
+
+internal suspend fun confirmFence(ctx: Context, geo: Entry, at: Long) {
+    val log = ledger(ctx)
+    require(pendingFence(ctx, log.rows())?.id == geo.id) { "Hinweis ist nicht mehr aktuell." }
+    require(at <= System.currentTimeMillis()) { "Zeitpunkt liegt in der Zukunft." }
+    log.clock(if (geo.starting()) "START" else "END", at, "Standort bestätigt",
+        geo.str("place"), geo.str("company"))
+    dismissFence(ctx, geo.id)
+}
+
+class FenceActionReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val id = intent.getStringExtra("id") ?: return
+        if (intent.action == "ignore") return dismissFence(context, id)
+        if (prefs(context).getBoolean("lock", false)) return
+        receiveAsync(context) {
+            val geo = pendingFence(context, ledger(context).rows())?.takeIf { it.id == id } ?: return@receiveAsync
+            try {
+                when (intent.action) {
+                    "detected" -> confirmFence(context, geo, geo.at)
+                    "now" -> confirmFence(context, geo, System.currentTimeMillis())
+                }
+            } catch (_: IllegalArgumentException) {
+                context.tell("Zeitkonflikt. Bitte die Zeitachse prüfen.")
+            }
+        }
+    }
+}
+
+/** Private opt-in trace, expiring independently of the append-only work log. */
+internal object PrivateTrace {
+    @Synchronized
+    fun samples(ctx: Context, append: PointFix? = null, clear: Boolean = false): List<PointFix> {
+        val file = AtomicFile(File(ctx.noBackupFilesDir, "local-trace"))
+        if (clear || !prefs(ctx).getBoolean("privateTrack", false)) {
+            file.delete()
+            return emptyList()
+        }
+        val days = prefs(ctx).getInt("trackDays", 7).coerceIn(1, 90)
+        val now = System.currentTimeMillis()
+        val from = now - days * 86_400_000L
+        val old = try {
+            file.openRead().bufferedReader().useLines { lines ->
+                lines.map {
+                    val fields = it.split(',')
+                    PointFix(fields[0].toDouble(), fields[1].toDouble(), fields[2].toLong(), fields[3].toDoubleOrNull())
+                }.toList()
+            }
+        } catch (_: java.io.FileNotFoundException) {
+            emptyList()
+        }
+        val fresh = (old + listOfNotNull(append)).filter { it.time in from..now }.distinctBy { it.time }.takeLast(8640)
+        if (fresh.size != old.size || append != null) {
+            val stream = file.startWrite()
+            try {
+                val writer = stream.bufferedWriter()
+                fresh.forEach { writer.write("${it.lat},${it.lon},${it.time},${it.accuracy}\n") }
+                writer.flush()
+                file.finishWrite(stream)
+            } catch (e: Exception) {
+                file.failWrite(stream)
+                throw e
+            }
+        }
+        return fresh
+    }
+}
+
+class TrackWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
+        val ctx = applicationContext
+        if (!prefs(ctx).getBoolean("privateTrack", false)) {
+            PrivateTrace.samples(ctx)
+            return@withContext Result.success()
+        }
+        val point = runCatching { currentFix(ctx, true) }.getOrNull()
+        val recorded = runCatching { PrivateTrace.samples(ctx, point) }.isSuccess && point != null
+        prefs(ctx).edit().putBoolean("trackGap", !recorded).putLong("trackAttempt", System.currentTimeMillis()).apply()
+        Result.success()
+    }
+}
