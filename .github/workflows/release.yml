@@ -1,165 +1,102 @@
-name: Signed WorkLog release
-
+name: WorkLog 1.0.1 preflight
 on:
-  push:
-    tags: ['v[0-9]+.[0-9]+.[0-9]+']
   workflow_dispatch:
-
 permissions:
   contents: read
-
-concurrency:
-  group: worklog-release
-  cancel-in-progress: false
-
-defaults:
-  run:
-    shell: bash
-
 jobs:
-  build:
-    if: github.repository == 'xNicolas99/zeiterfassung' && github.ref_type == 'tag' && vars.WORKLOG_RELEASE_ENABLED == 'true'
-    runs-on: [self-hosted, Linux, X64, zeiterfassung]
-    timeout-minutes: 45
-    outputs:
-      revision: ${{ steps.tag.outputs.revision }}
+  prepare-offline:
+    if: github.repository == 'xNicolas99/zeiterfassung' && github.actor == 'xNicolas99' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/release/offline-v1.0.1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
+          ref: 11130c1d90a349348eca43e26995f2838a2b43aa
           persist-credentials: false
-      - name: Require existing stable tag on main
-        id: tag
-        run: |
-          set -euo pipefail
-          [[ "$GITHUB_REF_NAME" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
-          test "$(git rev-parse "$GITHUB_REF^{commit}")" = "$(git rev-parse HEAD)"
-          git merge-base --is-ancestor HEAD origin/main
-          echo "revision=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: '17'
       - uses: gradle/actions/wrapper-validation@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
       - run: bash scripts/setup-android.sh --accept-licenses
-      - run: bash scripts/check-app.sh
-      - name: Build unsigned universal APK
+      - name: Test release and align the unsigned APK for offline signing
         run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 11130c1d90a349348eca43e26995f2838a2b43aa
           source scripts/android-env.sh
-          ./gradlew --no-daemon :app:lintRelease :app:assembleRelease
+          bash scripts/check-env.sh
+          ./gradlew --no-daemon :app:testDebugUnitTest :app:lintRelease :app:assembleRelease :app:assembleDebug :app:assembleDebugAndroidTest
+          "$ANDROID_HOME/build-tools/36.0.0/zipalign" -P 16 4 app/build/outputs/apk/release/app-release-unsigned.apk WorkLog-aligned.apk
+          sha256sum WorkLog-aligned.apk
+          unzip -p WorkLog-aligned.apk META-INF/version-control-info.textproto | grep -F '11130c1d90a349348eca43e26995f2838a2b43aa'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: unsigned
-          path: app/build/outputs/apk/release/app-release-unsigned.apk
+          name: v101-aligned
+          path: WorkLog-aligned.apk
+          retention-days: 1
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: WorkLog-debug
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: WorkLog-androidTest
+          path: app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
           if-no-files-found: error
           retention-days: 1
 
-  sign:
-    needs: build
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    environment: release
-    permissions: {}
+  android-ui:
+    needs: prepare-offline
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
     steps:
-      # No source checkout, Gradle execution or repository scripts in this job.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 11130c1d90a349348eca43e26995f2838a2b43aa
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: unsigned
-      - name: Align unsigned APK
+          name: WorkLog-debug
+          path: ${{ runner.temp }}/ui-apks
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: WorkLog-androidTest
+          path: ${{ runner.temp }}/ui-apks
+      - name: Prepare disposable GitHub runner
+        if: runner.environment == 'github-hosted'
+        shell: bash
         run: |
           set -euo pipefail
-          tools="$ANDROID_HOME/build-tools/36.0.0"
-          if [[ ! -x "$tools/zipalign" || ! -x "$tools/apksigner" || ! -x "$tools/aapt2" ]]; then
-            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" 'build-tools;36.0.0'
+          test -c /dev/kvm
+          if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then
+            sudo chgrp "$(id -gn)" /dev/kvm
+            sudo chmod g+rw /dev/kvm
           fi
-          "$tools/zipalign" -P 16 4 app-release-unsigned.apk aligned.apk
-          echo "$tools" >> "$GITHUB_PATH"
-      - name: Sign on isolated runner
-        env:
-          STORE: ${{ secrets.ANDROID_KEYSTORE_B64 }}
-          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: |
-          set -euo pipefail
-          umask 077
-          key="$(mktemp "$RUNNER_TEMP/worklog.XXXXXX")"
-          trap 'shred -u "$key"' EXIT
-          printf '%s' "$STORE" | base64 --decode > "$key"
-          unset STORE
-          apksigner sign --ks "$key" --ks-key-alias "$KEY_ALIAS" \
-            --ks-pass env:STORE_PASSWORD --key-pass env:KEY_PASSWORD \
-            --v4-signing-enabled false --out WorkLog.apk aligned.apk
-      - name: Verify certificate, alignment, package and version from signed bytes
-        env:
-          EXPECTED: ${{ vars.ANDROID_SIGNING_CERT_SHA256 }}
-        run: |
-          set -euo pipefail
-          zipalign -c -P 16 4 WorkLog.apk
-          apksigner verify --print-certs WorkLog.apk > certs.txt
-          expected="$(tr -d ':' <<< "$EXPECTED" | tr '[:upper:]' '[:lower:]')"
-          [[ "$expected" =~ ^[0-9a-f]{64}$ ]]
-          test "$(awk '/^Signer #[0-9]+ certificate SHA-256 digest:/ {print $NF}' certs.txt)" = "$expected"
-          if grep -qi 'Android Debug' certs.txt; then exit 1; fi
-          aapt2 dump badging WorkLog.apk > package.txt
-          if grep -q '^application-debuggable' package.txt; then exit 1; fi
-          grep -q "^package: name='io\.github\.xnicolas99\.zeiterfassung' " package.txt
-          code="$(sed -n "s/^package: .*versionCode='\([0-9]*\)'.*/\1/p" package.txt)"
-          name="$(sed -n "s/^package: .*versionName='\([^']*\)'.*/\1/p" package.txt)"
-          test "v$name" = "$GITHUB_REF_NAME"
-          [[ "$code" =~ ^[1-9][0-9]{0,9}$ ]]
-          bytes="$(stat -c '%s' WorkLog.apk)"
-          (( code <= 2100000000 && bytes > 0 && bytes <= 209715200 ))
-          sha256sum WorkLog.apk > WorkLog.apk.sha256
-          jq -n --arg name "$name" --argjson code "$code" --argjson size "$bytes" \
-            --arg sha "$(cut -d' ' -f1 WorkLog.apk.sha256)" \
-            '{schemaVersion:1,applicationId:"io.github.xnicolas99.zeiterfassung",
-              versionCode:$code,versionName:$name,apkAsset:"WorkLog.apk",sha256:$sha,sizeBytes:$size}' > update.json
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
+          if [[ ! -x "$sdk/sdkmanager" || ! -x "$sdk/avdmanager" ]]; then
+            bash scripts/setup-android.sh --accept-licenses
+            source scripts/android-env.sh
+            sdk="$(dirname "$WORKLOG_SDKMANAGER")"
+          fi
+          echo "$sdk" >> "$GITHUB_PATH"
+          "$sdk/sdkmanager" --sdk_root="$ANDROID_HOME" 'platform-tools' 'emulator' 'system-images;android-35;google_apis;x86_64'
+      - name: Run WorkLog on Android 15
+        shell: bash
+        run: bash scripts/android-ui.sh "$RUNNER_TEMP/ui-apks" "$RUNNER_TEMP/ui-result"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
         with:
-          name: signed
+          name: WorkLog-UI
           path: |
-            WorkLog.apk
-            WorkLog.apk.sha256
-            update.json
-          if-no-files-found: error
-          retention-days: 1
-
-  publish:
-    needs: [build, sign]
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: signed
-      - name: Reject moved tags, duplicate releases and non-increasing version codes
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          REVISION: ${{ needs.build.outputs.revision }}
-        run: |
-          set -euo pipefail
-          test "$(gh api "repos/$GH_REPO/commits/$GITHUB_REF_NAME" --jq .sha)" = "$REVISION"
-          sha256sum --check WorkLog.apk.sha256
-          test "$(jq -er .sha256 update.json)" = "$(cut -d' ' -f1 WorkLog.apk.sha256)"
-          test "$(jq -er .sizeBytes update.json)" = "$(stat -c '%s' WorkLog.apk)"
-          code="$(jq -er .versionCode update.json)"
-          gh api --paginate "repos/$GH_REPO/releases?per_page=100" | jq -s 'add' > history.json
-          jq -e --arg tag "$GITHUB_REF_NAME" 'type == "array" and all(.[]; .tag_name != $tag)' history.json
-          jq -r '.[] | select(.draft == false and .prerelease == false) |
-            [.assets[] | select(.name == "update.json") | .id] |
-            if length == 1 then .[0] else error("Missing release manifest") end' history.json > asset-ids
-          while read -r id; do
-            [[ "$id" =~ ^[0-9]+$ ]]
-            gh api "repos/$GH_REPO/releases/assets/$id" -H 'Accept: application/octet-stream' |
-              jq -e --argjson new "$code" '.applicationId == "io.github.xnicolas99.zeiterfassung" and
-                (.versionCode | type == "number" and floor == . and . > 0 and . < $new)'
-          done < asset-ids
-          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --generate-notes \
-            WorkLog.apk WorkLog.apk.sha256 update.json
-          gh release view "$GITHUB_REF_NAME" --json assets |
-            jq -e '([.assets[].name] | sort) == ["WorkLog.apk","WorkLog.apk.sha256","update.json"]'
-          gh release edit "$GITHUB_REF_NAME" --draft=false --latest
+            ${{ runner.temp }}/ui-result/tests.txt
+            ${{ runner.temp }}/ui-result/*.png
+          if-no-files-found: warn
+          retention-days: 7
