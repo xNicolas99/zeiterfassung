@@ -1,0 +1,276 @@
+"""Exploratory UI captures, only on the fresh emulator started by qa-release.sh."""
+from pathlib import Path
+from xml.etree import ElementTree as ET
+import re, subprocess as sp, sys, time, json
+out=Path(sys.argv[1])
+case=sys.argv[2]
+pkg='io.github.xnicolas99.zeiterfassung'
+log=out/'events.jsonl'
+seq=0
+nodes=None
+def event(action,**data):
+    row=json.dumps(dict(action=action,elapsed=round(time.monotonic()-origin,1),**data),ensure_ascii=False)
+    print(row)
+    with log.open('a') as f: print(row,file=f)
+def adb(*args, binary=False):
+    data=sp.check_output(['adb','-s','emulator-5580',*map(str,args)],timeout=35)
+    return data if binary else data.decode().strip()
+def sh(*args): return adb('shell',*args)
+def pause(delay=.65):
+    global nodes
+    nodes=None
+    time.sleep(delay)
+def bounds(n): return tuple(map(int,re.findall('-?\\d+',n.get('bounds'))))
+def tree():
+    global nodes
+    if nodes is not None: return nodes
+    for _ in range(3):
+        try:
+            path='/sdcard/qa-tree.xml'
+            if 'dumped to' not in sh('uiautomator','dump',path): continue
+            root=ET.fromstring(adb('exec-out','cat',path))
+            nodes=[n for n in root.iter('node') if n.get('package')==pkg]
+            if nodes: return nodes
+        except (ET.ParseError,sp.SubprocessError): pass
+        pause(1)
+    return []
+def shot(label,xml=True):
+    global seq
+    seq+=1
+    stem=f'{seq:02d}-{label}'
+    if xml:
+        allnodes=tree()
+        data=[dict(b=bounds(n),t=n.get('text'),c=n.get('content-desc'),kind=n.get('class').split('.')[-1],
+                 tap=n.get('clickable')=='true',on=n.get('checked')=='true',sel=n.get('selected')=='true',
+                 enabled=n.get('enabled')=='true') for n in allnodes]
+        (out/(stem+'.json')).write_text(json.dumps(data,ensure_ascii=False))
+    png=adb('exec-out','screencap','-p',binary=True)
+    (out/(stem+'.png')).write_bytes(png)
+    event('shot',name=stem)
+def tap(x,y):
+    sh('input','tap',int(x),int(y));pause()
+def click_node(n):
+    l,t,r,b=bounds(n)
+    tap((l+r)/2,(t+b)/2)
+def swipe(down=True):
+    y1,y2=(.75,.31) if down else (.32,.74)
+    sh('input','swipe',width//2,int(height*y1),width//2,int(height*y2),410)
+    pause(.65)
+def key(k):
+    sh('input','keyevent',k);pause()
+def find(label,scroll=0):
+    for i in range(scroll+1):
+        for n in tree():
+            t=n.get('text') or ''
+            if t==label or label==n.get('content-desc') or (label.endswith('*') and t.startswith(label[:-1])):
+                l,y,r,z=bounds(n)
+                if z-y>8 and r-l>6: return n
+        if i<scroll: swipe()
+    raise RuntimeError('Missing '+label)
+def press(label,scroll=0):
+    n=find(label,scroll)
+    event('press',label=label)
+    click_node(n)
+def edit(value,idx=0,clear=False):
+    arr=[n for n in tree() if n.get('class').endswith('.EditText') and bounds(n)[3]-bounds(n)[1]>15]
+    if len(arr)<=idx: raise RuntimeError('Missing field '+str(idx))
+    click_node(arr[idx])
+    if clear:
+        sh('input','keyevent','KEYCODE_MOVE_END')
+        sh('input','keyevent',*['KEYCODE_DEL']*9)
+    sh('input','text',value);pause(.6)
+    key(4)
+    event('edit',value=value)
+def open_app():
+    sh('am','force-stop',pkg)
+    sh('am','start','-W','-n',pkg+'/.MainActivity');pause(2.2)
+def rotate(i):
+    global width,height
+    sh('settings','put','system','accelerometer_rotation',0)
+    sh('settings','put','system','user_rotation',i)
+    pause(1.7)
+    width,height=(h,w) if i else (w,h)
+def scenario(label,fn):
+    try:
+        event('start',case=label)
+        open_app()
+        fn()
+        event('done',case=label)
+    except Exception as e:
+        event('unresolved',case=label,reason=str(e)[:160])
+        try: shot(label+'-stopped')
+        except Exception: pass
+    finally:
+        if width!=w: rotate(0)
+def view(label,name,scroll=0):
+    press(label,scroll);shot(name)
+def settings(dest,name,scroll=4):
+    press('Optionen');view(dest,name,scroll)
+def run_clock():
+    shot('home')
+    view('Arbeitsbeginn nachtragen','retro',5)
+    press('Beginn speichern')
+    pause(1.4)
+    shot('running')
+    press('Statistik')
+    shot('stats-initial')
+    pause(68)
+    shot('stats-still-open')
+    view('Tag','stats-refreshed')
+    press('Heute')
+    shot('clock-now')
+    view('Pause beginnen','pause',4)
+    view('Pause beenden','resumed',4)
+    view('Feierabend','ended',4)
+    view('Zeitachse','timeline')
+    swipe()
+    shot('timeline-lower')
+def calendar():
+    view('Kalender','calendar')
+    view('Woche','calendar-week')
+    view('Jahr','calendar-year')
+    view('Tag','calendar-day')
+    press('Zurückblättern')
+    shot('previous-day')
+    view('Zeit nachtragen','manual-previous',5)
+    press('Zeit speichern',6); pause(1)
+    shot('after-add')
+    view('Zeitachse','timeline-after-add')
+def timeline():
+    press('Zeitachse')
+    view('Zeit nachtragen','manual',5)
+    view('Arbeitsabschnitt','manual-menu')
+    press('Arbeitsunterbrechung')
+    shot('interruption')
+def vacation():
+    settings('Urlaub','vacation')
+    press('Folgejahr')
+    shot('vacation-next')
+    view('Zum PDF-Export','vacation-export',7)
+def note():
+    press('Zeitachse')
+    press('Notizen & Anhänge',6)
+    edit('Testnotiz123')
+    shot('note-before-rotate')
+    rotate(1)
+    shot('note-landscape')
+    rotate(0)
+    shot('note-after-rotate')
+    edit('Beispiel456')
+    press('Notiz speichern',3);pause(1.5)
+    swipe()
+    shot('note-list')
+    view('Stornieren','note-cancel',3)
+    press('Abbrechen')
+def task():
+    settings('Tätigkeiten & Projekte','tasks')
+    view('Tätigkeit erfassen','new-task')
+    edit('Projekt123')
+    shot('task-draft')
+    press('Timer jetzt starten',4)
+    pause(1.4)
+    shot('task-running')
+    press('Heute')
+    shot('clock-with-task')
+    press('Optionen');press('Tätigkeiten & Projekte',3)
+    shot('tasks-reopen')
+def model():
+    settings('Wochenstunden*','hours')
+    edit('37,5',clear=True)
+    shot('weekly')
+    press('Arbeitszeitmodell speichern',5)
+    pause(2.8)
+    shot('saved')
+    press('Optionen')
+    shot('hours-after-save')
+    press('Wochenstunden*',2)
+    edit('31',clear=True)
+    shot('before-change-date')
+    view('Ab Wochenbeginn übernehmen','after-change-date')
+def location():
+    settings('Arbeitsorte & Import','locations')
+    view('Arbeitsort hinzufügen','place')
+    edit('Testort')
+    view('Aktuellen Standort verwenden','gps-no-permission',4)
+    swipe()
+    shot('coordinates')
+def setup():
+    settings('Einrichtung & HyperOS','setup',6)
+    view('Einrichtung abschließen','completed',5)
+    press('Heute')
+    for _ in range(3): swipe()
+    shot('quick-access')
+def options():
+    view('Optionen','settings')
+    view('Integrität prüfen','integrity',4)
+    pause(1);swipe()
+    shot('settings-lower')
+    view('Diagnoseprotokoll','diagnosis',5)
+    controls=[n for n in tree() if n.get('checkable')=='true']
+    if controls:
+        click_node(controls[0])
+        shot('diagnosis-on')
+        view('Standort einmal testen','location-test',5)
+def show_export():
+    view('Export','formats')
+    view('CSV*','csv')
+    view('Jahr','year')
+    view('CSV speichern','file-picker',4)
+    key(4)
+    shot('file-cancelled')
+def compact():
+    shot('home')
+    swipe()
+    shot('home-lower')
+    view('Arbeit beginnen','compact-start',4)
+    view('Arbeitsbeginn ändern','compact-correct',5)
+    key(4)
+    view('Kalender','calendar')
+    view('Woche','week')
+    view('Statistik','stats')
+    view('Wochenstunden ändern','weekdays',6)
+    swipe()
+    shot('hours-lower')
+def landscape():
+    rotate(1)
+    shot('landscape-home')
+    view('Kalender','landscape-calendar')
+    view('Statistik','landscape-stats')
+    view('Optionen','landscape-settings')
+    view('Wochenstunden*','landscape-model',2)
+    swipe()
+    shot('landscape-fields')
+    fields=[n for n in tree() if n.get('class').endswith('.EditText')]
+    if fields:
+        click_node(fields[0]);shot('landscape-keyboard')
+def report():
+    press('Statistik')
+    press('Jahr')
+    press('Zurückblättern')
+    shot('annual')
+    view('Bericht erstellen','annual-export',10)
+    key(4)
+    shot('annual-return')
+def backup():
+    settings('Sicherung & Wiederherstellung','backup')
+    for i in range(3):
+        swipe()
+        shot('backup-'+str(i))
+origin=time.monotonic()
+w,h=(720,1280) if case=='compact' else (1080,2400)
+width,height=w,h
+if case=='compact':
+    sh('wm','size','720x1280');sh('wm','density',360)
+    sh('settings','put','system','font_scale','1.5')
+    sh('cmd','uimode','night','yes')
+    pause(2)
+event('configuration',case=case,size=sh('wm','size'),density=sh('wm','density'),font=sh('settings','get','system','font_scale'))
+runs={'clock':[run_clock,calendar,timeline,report],
+      'compact':[compact,landscape,lambda:settings('Wochenstunden*','small-hours'),lambda:settings('Urlaub','small-vacation'),lambda:view('Export','small-export')],
+      'forms':[note,task,model,vacation,show_export],
+      'navigation':[options,setup,location,backup]}
+for i,fn in enumerate(runs[case]): scenario(case+str(i),fn)
+if case=='navigation':
+    for dest,name in [('Zeitkonto & Überträge','account'),('Unternehmen & Arbeitsart','profile'),('Erinnerungen','reminders'),('Arbeitszeithinweise','limits'),('Updates','updates')]:
+        scenario(name,lambda:settings(dest,name,5))
+event('exit',screens=seq)
