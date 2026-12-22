@@ -13,7 +13,7 @@ android {
         applicationId = "io.github.xnicolas99.zeiterfassung"
         minSdk = 28
         targetSdk = 37
-        versionCode = 2
+        versionCode = 4
         versionName = "1.0.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -25,8 +25,8 @@ android {
         // Public test builds stay outside the production package and cannot be debugged.
         create("preview") {
             initWith(getByName("release"))
-            applicationIdSuffix = ".debug"
-            versionNameSuffix = "-rc.1"
+            applicationIdSuffix = ".preview"
+            versionNameSuffix = "-rc.2"
             isDebuggable = false
             signingConfig = signingConfigs.getByName("debug")
             matchingFallbacks += "release"
@@ -40,6 +40,10 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+}
+// Even a preview can announce the next stable release using its strictly higher code.
+androidComponents.onVariants(androidComponents.selector().withBuildType("preview")) { variant ->
+    variant.outputs.forEach { it.versionCode.set(3) }
 }
 ksp { arg("room.schemaLocation", "$projectDir/schemas") }
 

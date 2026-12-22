@@ -9,7 +9,7 @@ zipalign -c -P 16 4 "$apk"
 apksigner verify --verbose --print-certs "$apk"
 badging="$(aapt2 dump badging "$apk")"
 grep -E '^(package:|native-code:|launchable-activity:)' <<< "$badging"
-grep -qE "^package: name='io\.github\.xnicolas99\.zeiterfassung\.debug' versionCode='[1-9][0-9]*' " <<< "$badging"
+grep -qE "^package: name='io\.github\.xnicolas99\.zeiterfassung\.preview' versionCode='[1-9][0-9]*' " <<< "$badging"
 grep -Fq "versionName='${tag#v}' " <<< "$badging"
 grep -q '^launchable-activity:' <<< "$badging"
 if grep -q '^application-debuggable' <<< "$badging"; then
