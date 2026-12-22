@@ -2,7 +2,7 @@
 
 ## Version 1.0.1 · Versionscode 5
 
-Die [Änderungsübersicht](1.0.1.md) ordnet die Korrekturen den 38 Befunden aus der Prüfung der Version 1.0.0 zu. Ältere Prüfstände beschreiben die damaligen Versionen.
+Die [Änderungsübersicht](1.0.1.md) ordnet die Korrekturen den 38 Befunden aus der Prüfung der Version 1.0.0 zu. Der [Wechsel von 1.0.0 auf 1.0.1](https://github.com/xNicolas99/zeiterfassung/actions/runs/51068901328) mit Live-Abruf, Download und Android-Bestätigung verlief auf dem Android-15-Emulator erfolgreich. Die Testschicht lief nach acht Sekunden Update-Pause weiter. Ältere Prüfstände beschreiben die damaligen Versionen.
 
 ## Version 1.0.0
 
