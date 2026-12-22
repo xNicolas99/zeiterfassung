@@ -29,6 +29,13 @@ def tree():
             path='/sdcard/qa-tree.xml'
             if 'dumped to' not in sh('uiautomator','dump',path): continue
             root=ET.fromstring(adb('exec-out','cat',path))
+            if any(n.get('package')=='android' and 'Pixel Launcher isn' in n.get('text','') for n in root.iter('node')):
+                close=next((n for n in root.iter('node') if n.get('package')=='android' and n.get('text')=='Close app'),None)
+                if close is not None:
+                    event('launcher_anr')
+                    click_node(close)
+                    pause(1)
+                    continue
             nodes=[n for n in root.iter('node') if n.get('package')==pkg]
             if nodes: return nodes
         except (ET.ParseError,sp.SubprocessError): pass
@@ -319,7 +326,7 @@ def recovery():
     secret(pw)
     press('Sicherungsdatei prüfen',4);pause(2)
     picker(lambda s:s.startswith('worklog-') or s.endswith('.wlb'))
-    press('Wiederherstellung bestätigen',4);pause(5)
+    press('Timer bestätigen und wiederherstellen',4);pause(5)
     find('Wiederhergestellt*',2)
     open_app()
     settings('Erinnerungen','restored')
