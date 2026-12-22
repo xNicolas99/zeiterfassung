@@ -61,6 +61,12 @@ In einer getrennten Arbeitskopie liefen Robolectric 4.18.1 und API 35 mit Legacy
 
 CSV, JSON und XLSX der Berichtsfunktionen wurden mit unabhängigen Lesern verglichen. Alle 41 Tageswerte stimmten überein, einschließlich 28.800 Nettosekunden und 1.800 Pausensekunden am Testtag. Die Rendererprüfung erfolgte mit denselben Zeichenbefehlen über eine separate Desktop-Skia-Testanbindung. Vier A4-Seiten mit einer langen Notiz wurden visuell geprüft. Diese Probe ersetzt keinen Test des Android-PDF-Dokuments.
 
+### Zusätzlicher Test mit Hauptaktivität
+
+In der isolierten Testkopie bestanden zwei weitere Robolectric-Tests. Der erste wiederholte die Eingabe von 37,5 Wochenstunden mit der Hauptaktivität. Der zweite buchte Arbeitsbeginn, Pause, Weiterarbeit und Feierabend, erstellte die Aktivität erneut und prüfte die vier Ereignisse sowie die Hash-Kette. Nach dem ersten Versuch wurde die Synchronisation des Tests verbessert, damit er den Abschluss der vorherigen Buchung abwartet. Der Testcode ist mit `31835a9` aktualisiert. Der erneute Gradle-Lauf für Android-Testpaket, Debug-APK, Unit-Tests und Debug-Lint war erfolgreich.
+
+Das Robolectric-Testmanifest enthielt den Android-Startup-Eintrag für WorkManager nicht. Für die beiden zusätzlichen Tests wurde WorkManager nur in dieser Kopie über Configuration.Provider initialisiert. Die zusammengeführten Debug- und Release-Manifeste der tatsächlichen App enthalten den regulären WorkManagerInitializer. Die fünf Robolectric-Ergebnisse sind daher ergänzende JVM-Prüfungen.
+
 ### Android und Hardware
 
 Der AVD WorkLog30 (Android 11, x86_64) lief ohne KVM im Softwaremodus. Der Android-Systemprozess startete mehrfach neu. ADB meldete beim Installationsversuch `Can't find service: package`, beim Instrumentierungsversuch `Can't connect to activity manager`. Die Android-Test-APK wurde gebaut, aber **keine instrumentierten Tests auf dem Emulator erfolgreich ausgeführt**. Es gab keinen Test auf einem physischen Xiaomi. Vor einem produktiven Release sind insbesondere Installation, Lebenszyklus, Widget, GPS und Energiesparen, System-Dateiauswahl, Android-PDF, Keystore, Wiederherstellung auf einem neuen Gerät und ein reguläres signiertes Update zu prüfen.
