@@ -230,8 +230,15 @@ def compact():
     press('Heute')
     press('Arbeit beginnen',5);pause(1.2)
     find('Pause beginnen',6)
+    for attempt in range(4):
+        visible={n.get('text') for n in tree() if bounds(n)[3]-bounds(n)[1]>41}
+        if {'Pause beginnen','Feierabend'}.issubset(visible): break
+        sh('input','swipe',width//2,int(height*.59),width//2,int(height*.40),520);pause()
     shot('actions')
-    find('Feierabend',3)
+    find('Pause beginnen')
+    find('Feierabend')
+    press('Pause beginnen');pause(1.2)
+    find('Pause beenden');shot('paused-actions')
     press('Optionen');press('Wochenstunden*',4)
     find('Pro Wochentag einzeln festlegen',6)
     shot('days')

@@ -22,7 +22,6 @@ if [[ ${1:-} == --check ]]; then exit 0; fi
 
 apks=${1:?Pass the APK directory and a new output directory}
 out=${2:?Missing output directory}
-echo "64816822a5865ce5094a7a4ac6530a749f12c1769358385f94a646ead9c106b1  $apks/WorkLog.apk" | sha256sum --check
 mkdir "$out"
 tmp="$(mktemp -d "${RUNNER_TEMP:-/tmp}/worklog-XXXXXXXX")"
 export ANDROID_AVD_HOME="$tmp/avds"
@@ -86,6 +85,11 @@ for attempt in {1..8}; do
     sleep 2
 done
 
-device install "$apks/WorkLog.apk"
+echo "497d23afb5a85237ba214c1d90d7aaff970a349e90228d6f1fdf4de8de789ba6  $3" | sha256sum --check
+if [[ "$AUDIT_CASE" == upgrade ]]; then
+    device install "$apks/WorkLog.apk"
+else
+    device install "$3"
+fi
 sleep 5
-python3 -u scripts/inapp.py "$out"
+python3 -u scripts/probe.py "$out" "$AUDIT_CASE" "$3"
