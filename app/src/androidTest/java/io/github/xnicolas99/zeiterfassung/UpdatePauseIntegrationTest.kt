@@ -10,6 +10,35 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class UpdatePauseIntegrationTest {
+    @Test fun oldPendingUpdateCannotResetAnUnresolvedClockJump() = runBlocking {
+        val ctx = InstrumentationRegistry.getInstrumentation().targetContext
+        val db = Room.inMemoryDatabaseBuilder(ctx,JournalDb::class.java).build()
+        try {
+            val store = Ledger(db,ctx)
+            val hour = 3_600_000L
+            val start = System.currentTimeMillis() / 1000 * 1000 - 5*hour
+            store.clock("START",start)
+            val initial = store.rows()
+            val seq = initial.single().seq
+            // Legacy app wrote this window after the wall clock moved forward.
+            val pending = InstallWindow(1,5,seq,start+3*hour,3*hour,1)
+            val end = pending.start+60_000
+            val finish = ClockReading(start+5*hour,start+4*hour,seq)
+            val rejected = runCatching { store.applyUpdatePause(pending,end) { finish } }
+            assertTrue(rejected.exceptionOrNull() is IllegalArgumentException)
+            assertEquals(initial,store.rows())
+            assertTrue(runCatching { store.clock("END",reading=finish) }.isFailure)
+            assertEquals(initial,store.rows())
+            store.clock("END",reading=finish,useTimer=true)
+            val rows = store.rows()
+            assertEquals(listOf("START","END"),rows.clocks().map { it.kind })
+            assertTrue(verifyChain(rows))
+            assertEquals(14_400L,days(rows,rows.first().date(),rows.last().date()).sumOf { it.net })
+        } finally {
+            db.close()
+        }
+    }
+
     @Test fun manualStartCorrectionAndUpdateRemainOneAuditableShift() = runBlocking {
         val ctx = InstrumentationRegistry.getInstrumentation().targetContext
         val db = Room.inMemoryDatabaseBuilder(ctx, JournalDb::class.java).build()
@@ -21,8 +50,8 @@ class UpdatePauseIntegrationTest {
             store.workStart(now - 600_000, first.seq, "Test")
             val current = store.rows().last()
             val window = InstallWindow(1, 4, current.seq, now - 60_000, 1_000, 1)
-            store.updatePause(window, window.start + 5_000)
-            store.updatePause(window, window.start + 5_000)
+            store.applyUpdatePause(window, window.start + 5_000) { ctx.clockReading(it) }
+            store.applyUpdatePause(window, window.start + 5_000) { ctx.clockReading(it) }
             val rows = store.rows()
             assertTrue(verifyChain(rows))
             assertEquals(4, rows.size)

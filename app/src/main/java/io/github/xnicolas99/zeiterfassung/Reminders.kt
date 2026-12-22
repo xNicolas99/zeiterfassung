@@ -210,7 +210,7 @@ class ReminderWorker(context: Context, params: WorkerParameters) : CoroutineWork
         val reminders = dueReminders(today, now.hour, p.getInt("noticeStart", 9), p.getInt("noticeEnd", 18),
             state, d.net, d.target, d.credit, d.start != null, pause?.takeIf { ms - it >= 3600000 },
             yesterday.start != null && yesterday.end == null,
-            ctx.enabled(Nudge.WARNING) && warnings(rows, today).isNotEmpty(), backupDue, d.type)
+            ctx.enabled(Nudge.WARNING) && warnings(rows, today, ms).isNotEmpty(), backupDue, d.type)
         reminders.forEach { ctx.remind(it.copy(at = it.at ?: ms)) }
         Result.success()
     }

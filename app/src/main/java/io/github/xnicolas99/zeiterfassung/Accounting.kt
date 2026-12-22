@@ -268,16 +268,49 @@ fun vacation(rows: List<Entry>, year: Int): Vacation {
         entitlement?.amount("carry") ?: 0.0,counts[0],counts[1],counts[2],counts[3])
 }
 
-fun warnings(rows: List<Entry>, date: LocalDate): List<String> = buildList {
-    val d = day(rows,date)
+private data class ShiftDuration(val net: Long, val pause: Long)
+
+// Accounts use calendar days. Duration warnings instead concern the entire
+// START…END interval on each day it touches, including a still-running break.
+private fun shiftDurations(clocks: List<Entry>, date: LocalDate, now: Long): List<ShiftDuration> = buildList {
+    val from = date.ms()
+    val until = date.plusDays(1).ms()
+    var index = clocks.indexOfLast { it.at < from && it.kind == "END" } + 1
+    while (index < clocks.size) {
+        val start = clocks[index++]
+        if (start.at >= until) break
+        if (start.kind != "START") continue
+        var end = now
+        var pause = 0L
+        while (index < clocks.size) {
+            val event = clocks[index++]
+            if (event.kind == "END") {
+                end = event.at
+                break
+            }
+            if (event.kind == "PAUSE") {
+                pause += ((clocks.getOrNull(index)?.at ?: now) - event.at).coerceAtLeast(0)
+            }
+        }
+        if (end > from && end > start.at) {
+            add(ShiftDuration((end - start.at - pause).coerceAtLeast(0) / 1000, pause / 1000))
+        }
+    }
+}
+
+fun warnings(rows: List<Entry>, date: LocalDate, now: Long = System.currentTimeMillis()): List<String> = buildList {
+    val d = day(rows,date,now)
     val daily = rows.active()
     val limits = daily.lastOrNull { it.kind == "LIMITS" }
     fun limit(k: String, fallback: Long) = limits?.num(k) ?: fallback
     fun enabled(k: String) = limits?.flag(k,true) != false
     val clocks = rows.clocks()
-    if (enabled("long") && d.net > limit("max",10) * 3600) add("Ungewöhnlich langer Arbeitstag")
-    if (enabled("break") && ((d.net > 6 * 3600 && d.pause < limit("short",30) * 60) ||
-            (d.net > 9 * 3600 && d.pause < limit("extended",45) * 60))) add("Pausenzeiten prüfen")
+    val shifts = shiftDurations(clocks,date,now)
+    if (enabled("long") && shifts.any { it.net > limit("max",10) * 3600 }) add("Ungewöhnlich langer Arbeitstag")
+    if (enabled("break") && shifts.any {
+            (it.net > 6 * 3600 && it.pause < limit("short",30) * 60) ||
+                (it.net > 9 * 3600 && it.pause < limit("extended",45) * 60)
+        }) add("Pausenzeiten prüfen")
     if (enabled("rest") && d.start != null) {
         val minimum = limit("min",11) * 3_600_000L
         if (clocks.indices.any { i ->
@@ -286,16 +319,18 @@ fun warnings(rows: List<Entry>, date: LocalDate): List<String> = buildList {
             start.kind == "START" && prev?.kind == "END" && start.date() == date && start.at - prev.at < minimum
         }) add("Kurze Ruhezeit")
     }
-    if (enabled("open") && d.start != null && d.end == null && date < LocalDate.now()) add("Arbeitsende fehlt")
+    if (enabled("open") && d.start != null && d.end == null && date < now.local().toLocalDate()) add("Arbeitsende fehlt")
     if (enabled("conflict")) {
         if (d.net > 0 && d.credit > 0 && d.credit >= d.target) add("Arbeit und volle Anrechnung am selben Tag")
         if (rows.zipWithNext().any { (a,b) -> drift(a,b) && b.recorded.local().toLocalDate() == date })
             add("Gerätezeit ist gesprungen. Zeitangaben prüfen.")
     }
-    if (enabled("geo") && d.start != null) {
+    if (enabled("geo")) {
+        val firstStart = clocks.firstOrNull { it.kind == "START" && it.date() == date }
         val arrival = daily.asSequence()
             .filter { it.kind == "GEO" && it.date() == date && it.str("event") in setOf("ENTER","VISIT") }
             .minByOrNull { it.at }
-        if (arrival != null && abs(arrival.at - d.start) > limit("difference",30) * 60000) add("Ankunft weicht vom Arbeitsbeginn ab")
+        if (firstStart != null && arrival != null && abs(arrival.at - firstStart.at) > limit("difference",30) * 60000)
+            add("Ankunft weicht vom Arbeitsbeginn ab")
     }
 }

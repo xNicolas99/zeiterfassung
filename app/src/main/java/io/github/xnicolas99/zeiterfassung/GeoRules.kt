@@ -3,6 +3,38 @@ package io.github.xnicolas99.zeiterfassung
 internal const val FENCE_TTL = 12 * 60 * 60_000L
 private const val MAX_VISIT = 24 * 60 * 60_000L
 
+internal data class FencePlan(
+    val renewed: List<Workplace>, val initial: List<Workplace>, val markers: Set<String>
+) {
+    val ids = (renewed + initial).mapTo(mutableSetOf()) { it.id }
+}
+
+/** Initial dwell applies to a whole Play services request, so split mixed updates by place. */
+internal fun planFences(
+    rows: List<Entry>, previousIds: Set<String>, previousMarkers: Set<String>?, boot: Int, interruptedAt: Long
+): FencePlan {
+    val active = rows.active()
+    val places = workplaces(rows).filter { it.enabled }.take(100)
+    val revisions = active.filter { it.kind == "PLACE" }.associate { it.id to it.seq }
+    // Older versions saved only IDs. Carry forward an open visit only when its
+    // actual arrival proves continuity across an app update on the same boot.
+    val legacy = if (previousMarkers == null && previousIds.isNotEmpty())
+        active.filter { it.kind == "GEO" && it.source == "Geofence" }.associateBy { it.str("placeId") }
+    else emptyMap()
+    val markers = mutableSetOf<String>()
+    val (renewed, initial) = places.partition { place ->
+        val revision = revisions.getValue(place.id)
+        // Journal sequence numbers are unique, including for edits under the same place ID.
+        val marker = "$boot:$interruptedAt:$revision"
+        markers.add(marker)
+        boot >= 0 && place.id in previousIds && (previousMarkers?.contains(marker)
+            ?: (legacy[place.id]?.let {
+                it.boot == boot && it.seq > revision && it.at >= interruptedAt && it.str("event") == "ENTER"
+            } == true))
+    }
+    return FencePlan(renewed, initial, markers)
+}
+
 internal fun fenceGap(last: Entry?, transition: String, at: Long, interrupted: Boolean): Boolean {
     val arrival = last?.takeIf { it.str("event") == "ENTER" }
     return if (transition == "EXIT") arrival == null || interrupted || at - arrival.at > MAX_VISIT

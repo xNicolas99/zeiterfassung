@@ -1,11 +1,15 @@
 package io.github.xnicolas99.zeiterfassung
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.net.Uri
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import androidx.work.*
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -175,6 +179,38 @@ internal data class BackupPreview(
     val repairs: List<Repair>, val hours: ReminderHours?, val openShift: Long?, val runningTasks: Int
 )
 
+/**
+ * The picker, decryption and preview are cancellable. Once a confirmed restore
+ * starts publishing files, finish it even if the initiating screen goes away.
+ * The caller holds backupLock and runs on Dispatchers.IO throughout.
+ */
+internal suspend fun commitRestore(
+    data: Snapshot,
+    preferences: SharedPreferences,
+    installData: suspend () -> Unit,
+    reschedule: () -> Unit
+) {
+    val hours = reminderHours(data.settings)
+    currentCoroutineContext().ensureActive()
+    withContext(NonCancellable) {
+        installData()
+        val edit = preferences.edit()
+        for (key in data.settings.keys()) {
+            val value = data.settings.opt(key)
+            if (key == "theme" && value is String) edit.putString(key, value)
+            if (key.isPortableFlag() && value is Boolean) edit.putBoolean(key, value)
+        }
+        hours?.let {
+            edit.putInt("noticeStart",it.start).putInt("noticeEnd",it.end)
+        }
+        check(edit.putLong("lastRestore",System.currentTimeMillis()).commit())
+        hours?.let {
+            check(preferences.getInt("noticeStart",-1) == it.start && preferences.getInt("noticeEnd",-1) == it.end)
+        }
+        reschedule()
+    }
+}
+
 internal suspend fun inspectBackup(
     context: Context,
     source: () -> InputStream,
@@ -201,25 +237,15 @@ internal suspend fun inspectBackup(
                     data.rows.active().count { it.kind == "TASK" && it.num("end") == 0L })
                 if (confirmed != null) {
                     check(preview == confirmed && preview.compatible)
-                    restoreFiles(data.rows, confirmed.repairs, staging, attachments(context),
-                        File(context.noBackupFilesDir, "restore-quarantine"))
-                    ledger(context).restore(data.rows)
-                    val edit = prefs(context).edit()
-                    for (key in data.settings.keys()) {
-                        val value = data.settings.opt(key)
-                        if (key == "theme" && value is String) edit.putString(key, value)
-                        if (key.isPortableFlag() && value is Boolean) edit.putBoolean(key, value)
-                    }
-                    preview.hours?.let {
-                        edit.putInt("noticeStart",it.start).putInt("noticeEnd",it.end)
-                    }
-                    check(edit.commit())
-                    preview.hours?.let {
-                        check(prefs(context).getInt("noticeStart",-1) == it.start &&
-                            prefs(context).getInt("noticeEnd",-1) == it.end)
-                    }
-                    scheduleReminders(context)
-                    registerPlaces(context)
+                    val app = context.applicationContext
+                    commitRestore(data, prefs(app), installData = {
+                        restoreFiles(data.rows, confirmed.repairs, staging, attachments(app),
+                            File(app.noBackupFilesDir, "restore-quarantine"))
+                        ledger(app).restore(data.rows)
+                    }, reschedule = {
+                        scheduleReminders(app)
+                        registerPlaces(app)
+                    })
                 }
                 preview
             } finally {

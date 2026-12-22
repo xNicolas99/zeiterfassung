@@ -20,7 +20,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import java.time.*
 import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
@@ -167,7 +166,7 @@ fun CalendarPage(rows: List<Entry>, date: LocalDate, choose: (LocalDate) -> Unit
         PairLine("Anrechnung",duration(current.credit))
         PairLine("Differenz",signed(current.delta))
         rows.active().filter { it.kind == "LEAVE" && it.covers(date) }.forEach { Text("Urlaub · ${it.str("state")}") }
-        warnings(rows,date).forEach { Hint("Orientierung · $it") }
+        warnings(rows,date,time).forEach { Hint("Orientierung · $it") }
         Link("Zeitachse & Korrekturen",Icons.Rounded.Timeline) { go("Zeitachse") }
         Link("Zeit nachtragen",Icons.Rounded.MoreTime) { go("Eintrag") }
         Link("Urlaub planen",Icons.Rounded.BeachAccess) { go("Urlaub") }
@@ -207,13 +206,12 @@ private fun Bars(title: String, values: List<Pair<String,Long>>,signedValues: Bo
     val largest = values.maxOf { abs(it.second) }.coerceAtLeast(1)
     Panel(title) {
         values.forEach { (key,n) ->
-            Row(verticalAlignment = Alignment.CenterVertically,horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(key,Modifier.weight(1f),fontSize = 12.sp)
-                Box(Modifier.weight(1.3f).height(12.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant)) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                PairLine(key, if (signedValues) signed(n) else duration(n))
+                Box(Modifier.fillMaxWidth().height(8.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant)) {
                     Box(Modifier.fillMaxHeight().fillMaxWidth((abs(n).toFloat() / largest).coerceIn(0f,1f)).clip(CircleShape)
                         .background(if (n < 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary))
                 }
-                Text(if (signedValues) signed(n) else duration(n),fontSize = 13.sp,fontWeight = FontWeight.Medium)
             }
         }
     }
@@ -232,6 +230,29 @@ fun workGroups(rows: List<Entry>,from: Long,until: Long,key: String,now: Long = 
     return sums.map { it.key to it.value / 1000 }.sortedByDescending { it.second }
 }
 
+internal data class AccountPeriod(
+    val from: LocalDate, val until: LocalDate,
+    val earnedMinusTarget: Long, val timeOff: Long, val payouts: Long, val otherAdjustments: Long
+) {
+    val movement get() = earnedMinusTarget + payouts + otherAdjustments
+}
+
+// The selected calendar period may include days before the account opened and future days.
+// Only include the intersection in every component of the account, including manual entries.
+internal fun accountPeriod(
+    rows: List<Entry>, data: List<Day>, accountStart: LocalDate, today: LocalDate
+): AccountPeriod? {
+    val counted = data.filter { it.date in accountStart..today }
+    if (counted.isEmpty()) return null
+    val from = counted.first().date
+    val until = counted.last().date
+    val payouts = rows.active().filter {
+        it.kind == "ADJUST" && it.date() in from..until && it.str("type") == "Auszahlung"
+    }.sumOf { it.num("seconds") }
+    return AccountPeriod(from, until, counted.sumOf { it.net + it.credit - it.target },
+        counted.sumOf { it.compTime() }, payouts, counted.sumOf { it.adjustment } - payouts)
+}
+
 @Composable
 fun AnalysisPage(rows: List<Entry>, date: LocalDate, choose: (LocalDate) -> Unit, go: (String) -> Unit,
                  period: String, switch: (String) -> Unit) {
@@ -240,19 +261,23 @@ fun AnalysisPage(rows: List<Entry>, date: LocalDate, choose: (LocalDate) -> Unit
     val now = time.local().toLocalDate()
     val account = accountStart(rows,now)
     val data = remember(rows,from,to,time) { days(rows,from,to,time) }
-    val until = minOf(now,to)
-    val prev by produceState<Long?>(null,account,from,rows,now) {
-        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-            days(rows,account,minOf(from.minusDays(1),now)).sumOf { it.delta }
+    val activity = remember(rows,data,account,now) { accountPeriod(rows,data,account,now) }
+    val prev = key(account,from,rows,now,activity != null) {
+        produceState<Long?>(null) {
+            if (activity != null) {
+                value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                    days(rows,account,from.minusDays(1),time).sumOf { it.delta }
+                }
+            }
         }
-    }
-    val counted = data.filter { it.date in account..until }
-    val changes = rows.active().filter { it.kind == "ADJUST" && it.date() in from..to }
+    }.value
     val worked = data.sumOf { it.net }
     val credit = data.sumOf { it.credit }
     val target = data.sumOf { it.target }
     Panel("") {
         PeriodBar(period,date,choose,switch)
+        Text("Gesamter Zeitraum", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        Hint("Auch Tage vor Kontobeginn und zukünftige Tage zählen hier mit.")
         Meter("Haben / Soll",data)
         PairLine("Soll",duration(target))
         PairLine("Ist · gearbeitet",duration(worked))
@@ -261,16 +286,22 @@ fun AnalysisPage(rows: List<Entry>, date: LocalDate, choose: (LocalDate) -> Unit
         PairLine("Differenz zum Soll",signed(worked+credit-target))
         PairLine("Brutto",duration(data.sumOf { it.gross }))
         PairLine("Pausen",duration(data.sumOf { it.pause }))
-        Hint("Das Soll gilt für den ganzen Zeitraum, einschließlich noch offener Tage.")
         Link("Wochenstunden ändern",Icons.Rounded.DateRange) { go("Arbeitszeitmodell") }
     }
     Panel("Überstundenkonto") {
-        PairLine("Auszahlung",signed(changes.filter { it.str("type") == "Auszahlung" }.sumOf { it.num("seconds") }))
-        PairLine("Überträge & Korrekturen",signed(changes.filter { it.str("type") != "Auszahlung" }.sumOf { it.num("seconds") }))
-        PairLine("Freizeitausgleich",duration(data.sumOf { it.compTime() }))
-        PairLine("Kontobewegung",signed(counted.sumOf { it.delta }))
-        PairLine("Stand bis ${until.format(germanDate)}",prev?.let { signed(it + counted.sumOf { d -> d.delta }) } ?: "…")
-        Hint("Ab ${account.format(germanDate)} bis maximal heute. Das heutige Tagessoll ist bereits berücksichtigt.")
+        if (activity == null) {
+            Hint(if (to < account) "Dieser Zeitraum liegt vor dem Kontobeginn am ${account.format(germanDate)}."
+                else "Für diesen Zeitraum gibt es noch keine Kontotage. Das Konto reicht bis heute.")
+        } else {
+            Hint("Kontobewegung vom ${activity.from.format(germanDate)} bis ${activity.until.format(germanDate)}")
+            PairLine("Haben minus Soll",signed(activity.earnedMinusTarget))
+            PairLine("Davon Freizeitausgleich",duration(activity.timeOff))
+            PairLine("Auszahlung",signed(activity.payouts))
+            PairLine("Überträge & Korrekturen",signed(activity.otherAdjustments))
+            PairLine("Kontobewegung",signed(activity.movement))
+            PairLine("Stand bis ${activity.until.format(germanDate)}",prev?.let { signed(it + activity.movement) } ?: "…")
+            Hint("Kontobeginn am ${account.format(germanDate)}. Der Stand enthält das volle Soll bis zum angezeigten Stichtag.")
+        }
         Link("Übertrag oder Auszahlung",Icons.Rounded.AccountBalanceWallet) { go("Konto") }
     }
     val grouped = when (period) {
@@ -280,10 +311,10 @@ fun AnalysisPage(rows: List<Entry>, date: LocalDate, choose: (LocalDate) -> Unit
     }
     Bars("Arbeitszeit",grouped.map { it.key to it.value.sumOf { d -> d.net } })
     Bars("Pausen",grouped.map { it.key to it.value.sumOf { d -> d.pause } })
-    if (prev != null) {
-        var running = prev ?: 0L
+    if (prev != null && activity != null) {
+        var running: Long = prev
         Bars("Zeitkonto im Verlauf",grouped.mapNotNull { (k,v) ->
-            val part = v.filter { it.date in account..until }
+            val part = v.filter { it.date in activity.from..activity.until }
             if (part.isEmpty()) null else { running += part.sumOf { it.delta }; k to running }
         },true)
     }

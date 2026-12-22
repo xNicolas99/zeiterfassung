@@ -31,7 +31,7 @@ private val allowedTypes = arrayOf(
 
 internal fun displayFilename(value: String): String = value.substringAfterLast('/').substringAfterLast('\\')
     .filterNot { it.isISOControl() || it.category == CharCategory.FORMAT }
-    .trim().trim('.').take(180).ifEmpty { "Dokument" }
+    .trim().trim('.').limitUtf16(180).ifEmpty { "Dokument" }
 
 internal suspend fun importDocument(context: Context, uri: Uri, date: LocalDate, link: String) {
     require(uri.scheme == "content" && !link.startsWith("private-"))
@@ -282,7 +282,7 @@ fun NotesPage(rows: List<Entry>, date: LocalDate, guard: NoteGuard = remember { 
         Choice("Zuordnung", labels[section] ?: "Früherer Abschnitt", sections.values.toList()) { choice ->
             section = sections.entries.first { it.value == choice }.key
         }
-        Field("Tätigkeit, Ticket oder Besonderheit", body) { body = it.take(16000) }
+        Field("Tätigkeit, Ticket oder Besonderheit", body) { body = it.limitUtf16(16000) }
         if (edit != null) Field("Änderungsgrund (optional)", reason) { reason = it }
         Hint("Alle Fassungen bleiben erhalten. Keine vertraulichen Daten ohne Erlaubnis übernehmen.")
         Button(

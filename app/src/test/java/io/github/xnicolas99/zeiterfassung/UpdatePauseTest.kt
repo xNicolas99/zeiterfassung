@@ -15,6 +15,33 @@ class UpdatePauseTest {
         Entry(seq, id, kind, at, "UTC", at, "Live", "", false, "{}", "", "", 1, 3)
 
     private val work = listOf(entry(1, eight, "START"))
+
+    @Test fun jumpBeforeThePromptBlocksAPauseEvenIfTheInstallIntervalMatches() {
+        val hour = 3_600_000L
+        val clock = work.single().copy(elapsed=hour)
+        val prompt = window.copy(start=eight + 3*hour,elapsed=3*hour)
+        assertTrue(prompt.matches(4,prompt.start+60_000,prompt.start+65_000,prompt.elapsed+65_000,3))
+        for (event in listOf(clock,clock.copy(kind="RESUME"))) {
+            val jumped = clockReading(event,prompt.start,prompt.elapsed,3)
+            assertEquals(eight+2*hour,jumped.timer)
+            assertFalse(canPauseForUpdate(event,jumped))
+            assertFalse(canPauseForUpdate(event,clockReading(event,eight+hour,prompt.elapsed,3)))
+            assertThrows(IllegalArgumentException::class.java) { jumped.selected(null) }
+            val regular = clockReading(event,eight+2*hour,prompt.elapsed,3)
+            assertTrue(canPauseForUpdate(event,regular))
+            assertFalse(canPauseForUpdate(event,regular.copy(seq=2)))
+            assertFalse(canPauseForUpdate(event.copy(kind="PAUSE"),regular))
+        }
+    }
+
+    @Test fun localRestoreAnchorTakesPrecedenceOverForeignUptime() {
+        val source = work.single().copy(elapsed=3_600_000)
+        val basis = ClockBasis(eight + 3_600_000,21_600_000,3)
+        val local = clockReading(source,basis.wall,basis.elapsed,3,basis)
+        assertTrue(canPauseForUpdate(source,local))
+        assertFalse(canPauseForUpdate(source,clockReading(source,basis.wall+120_000,basis.elapsed,3,basis)))
+    }
+
     private fun append(history: List<Entry>, w: InstallWindow, until: Long): List<Entry> {
         val added = updatePauseChanges(history, w, until)
         return history + added.mapIndexed { i, c ->

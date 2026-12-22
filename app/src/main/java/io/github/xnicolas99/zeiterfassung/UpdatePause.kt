@@ -61,16 +61,38 @@ internal fun updatePauseChanges(rows: List<Entry>, window: InstallWindow, instal
 
 private fun Context.bootCount() = Settings.Global.getInt(contentResolver, Settings.Global.BOOT_COUNT, -1)
 
+internal fun canPauseForUpdate(last: Entry, reading: ClockReading): Boolean =
+    (last.kind == "START" || last.kind == "RESUME") && last.seq == reading.seq &&
+        last.at <= reading.wall && !reading.deviates
+
+// A previous app version may already have saved the window after a clock
+// jump. Recheck its exact source row, using any local anchor from a restore.
+// The write transaction still revalidates the sequence and the whole interval.
+internal suspend fun Ledger.applyUpdatePause(
+    window: InstallWindow, installedAt: Long, read: (Entry) -> ClockReading
+) {
+    val source = rows().firstOrNull { it.seq == window.clockSeq }
+    require(source != null && canPauseForUpdate(source,read(source)))
+    updatePause(window,installedAt)
+}
+
 internal suspend fun rememberInstallation(ctx: Context, session: Int, target: Long) = withContext(Dispatchers.IO) {
     windowLock.withLock {
         require(session >= 0 && ctx.packageName == APP_ID && target > BuildConfig.VERSION_CODE)
         val last = ledger(ctx).rows().clocks().lastOrNull()
-        val editor = prefs(ctx).edit().remove(UPDATE_PAUSE_NOTICE)
+        val editor = prefs(ctx).edit().remove(UPDATE_PAUSE_NOTICE).remove(PENDING)
         if (last != null && (last.kind == "START" || last.kind == "RESUME")) {
-            val window = InstallWindow(session, target, last.seq, System.currentTimeMillis(),
-                SystemClock.elapsedRealtime(), ctx.bootCount())
-            editor.putString(PENDING, window.encode())
-        } else editor.remove(PENDING)
+            val reading = ctx.clockReading(last)
+            if (canPauseForUpdate(last,reading)) {
+                val window = InstallWindow(session, target, last.seq, reading.wall,
+                    SystemClock.elapsedRealtime(), ctx.bootCount())
+                editor.putString(PENDING, window.encode())
+            } else {
+                editor.putString(UPDATE_PAUSE_NOTICE,
+                    "Uhrzeit weicht vom Timer ab. Keine automatische Update-Pause. Bitte die Zeitachse prüfen.")
+                diagnose(ctx, DiagnosticEvent.UPDATE_PAUSE_SKIPPED)
+            }
+        }
         // Must survive process replacement as soon as the system prompt is shown.
         check(editor.commit())
     }
@@ -102,10 +124,10 @@ internal suspend fun reconcileInstallation(ctx: Context) = withContext(Dispatche
             val applied = if (window.matches(pkg.longVersionCode, end, System.currentTimeMillis(),
                     SystemClock.elapsedRealtime(), ctx.bootCount())) {
                 try {
-                    ledger(ctx).updatePause(window, end)
+                    ledger(ctx).applyUpdatePause(window, end) { ctx.clockReading(it) }
                     true
                 } catch (_: IllegalArgumentException) {
-                    // A concurrent manual booking has priority over the automatic pair.
+                    // A clock disagreement or conflicting manual booking takes priority.
                     false
                 }
             } else false

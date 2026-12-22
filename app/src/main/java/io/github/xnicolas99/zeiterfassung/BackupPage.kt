@@ -1,5 +1,6 @@
 package io.github.xnicolas99.zeiterfassung
 
+import android.content.SharedPreferences
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -39,6 +40,14 @@ fun BackupPage(rows: List<Entry>) {
     var days by remember { mutableStateOf(options.getInt("backupDays", 30).toString()) }
     var busy by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf(options.getString("backupResult", "").orEmpty()) }
+    val lastRestore by produceState(0L, options) {
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { prefs, key ->
+            if (key == "lastRestore") value = prefs.getLong(key,0L)
+        }
+        options.registerOnSharedPreferenceChangeListener(listener)
+        value = options.getLong("lastRestore",0L)
+        awaitDispose { options.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
     var source by remember { mutableStateOf<(() -> InputStream)?>(null) }
     var preview by remember { mutableStateOf<BackupPreview?>(null) }
@@ -101,6 +110,7 @@ fun BackupPage(rows: List<Entry>) {
 
     Panel("Verschlüsselte Sicherung") {
         Text("${rows.size} Protokolleinträge und alle Anhänge. Das Passwort wird auch auf einem neuen Gerät benötigt. Getrennt und sicher aufbewahren.")
+        if (lastRestore > 0) Hint("Daten und Einstellungen zuletzt übernommen am ${stamp(lastRestore)}")
         SecretField("Sicherungspasswort", pass) { pass = it; preview = null }
         SecretField("Für neue Sicherung wiederholen", repeatPass) { repeatPass = it }
         if (pass.isNotEmpty() && !valid) Text("Für neue Sicherungen mindestens 12 Zeichen und identische Eingaben. Zum Prüfen genügt das erste Feld.")

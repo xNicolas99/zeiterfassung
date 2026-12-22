@@ -69,6 +69,8 @@ internal const val CHANNEL = "workplace"
 internal const val SNOOZED_FENCE = "snoozedFence"
 private const val POSTED_FENCE = "postedFence"
 private const val INTERRUPTED = "geoInterruptedAt"
+private const val ACTIVE_FENCES = "activeFenceIds"
+private const val FENCE_MARKERS = "activeFenceMarkers"
 private const val TRACK = "private-track"
 private const val NOTICE = 45021
 private const val ACTION = "io.github.xnicolas99.zeiterfassung.GEOFENCE"
@@ -137,6 +139,22 @@ fun registerPlaces(context: Context) {
     }
 }
 
+internal fun FencePlan.requests(): List<GeofencingRequest> = buildList {
+    fun include(places: List<Workplace>, trigger: Int) {
+        if (places.isEmpty()) return
+        add(GeofencingRequest.Builder()
+            .setInitialTrigger(trigger)
+            .addGeofences(places.map {
+                Geofence.Builder().setRequestId(it.id)
+                    .setCircularRegion(it.lat, it.lon, it.radius.toFloat())
+                    .setTransitionTypes(Geofence.GEOFENCE_TRANSITION_DWELL or Geofence.GEOFENCE_TRANSITION_EXIT)
+                    .setLoiteringDelay(120_000).setExpirationDuration(Geofence.NEVER_EXPIRE).build()
+            }).build())
+    }
+    include(renewed, 0)
+    include(initial, GeofencingRequest.INITIAL_TRIGGER_DWELL)
+}
+
 class RegisterPlacesWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     @SuppressLint("MissingPermission", "MutableImplicitPendingIntent")
     override suspend fun doWork(): Result = registrationLock.withLock {
@@ -147,18 +165,21 @@ class RegisterPlacesWorker(context: Context, params: WorkerParameters) : Corouti
         }
         try {
             val enabled = settings.getBoolean("geofencing", false)
-            val previous = settings.getStringSet("activeFenceIds", emptySet()).orEmpty()
-            val places = if (enabled) workplaces(ledger(ctx).rows()).filter { it.enabled }.take(100) else emptyList()
-            if (enabled && places.isEmpty()) diagnose(ctx, DiagnosticEvent.GEO_NO_PLACES)
-            if (previous.isEmpty() && places.isEmpty()) {
+            val previous = settings.getStringSet(ACTIVE_FENCES, emptySet()).orEmpty()
+            val plan = planFences(if (enabled) ledger(ctx).rows() else emptyList(), previous,
+                settings.getStringSet(FENCE_MARKERS, null),
+                Settings.Global.getInt(ctx.contentResolver, Settings.Global.BOOT_COUNT, -1),
+                settings.getLong(INTERRUPTED, 0L))
+            if (enabled && plan.ids.isEmpty()) diagnose(ctx, DiagnosticEvent.GEO_NO_PLACES)
+            if (previous.isEmpty() && plan.ids.isEmpty()) {
                 report(if (enabled) "Keine aktiven Arbeitsorte" else "Ausgeschaltet")
                 return@withLock Result.success()
             }
             val client = LocationServices.getGeofencingClient(ctx)
-            val stale = previous - places.map { it.id }.toSet()
+            val stale = previous - plan.ids
             if (stale.isNotEmpty()) client.removeGeofences(stale.toList()).await()
-            if (places.isEmpty()) {
-                settings.edit().remove("activeFenceIds").apply()
+            if (plan.ids.isEmpty()) {
+                settings.edit().remove(ACTIVE_FENCES).remove(FENCE_MARKERS).apply()
                 report(if (enabled) "Keine aktiven Arbeitsorte" else "Ausgeschaltet")
                 return@withLock Result.success()
             }
@@ -169,20 +190,12 @@ class RegisterPlacesWorker(context: Context, params: WorkerParameters) : Corouti
                     else "Genauer Standort im Hintergrund fehlt")
                 return@withLock Result.success()
             }
-            val request = GeofencingRequest.Builder()
-                .setInitialTrigger(GeofencingRequest.INITIAL_TRIGGER_DWELL)
-                .addGeofences(places.map {
-                    Geofence.Builder().setRequestId(it.id)
-                        .setCircularRegion(it.lat, it.lon, it.radius.toFloat())
-                        .setTransitionTypes(Geofence.GEOFENCE_TRANSITION_DWELL or Geofence.GEOFENCE_TRANSITION_EXIT)
-                        .setLoiteringDelay(120_000).setExpirationDuration(Geofence.NEVER_EXPIRE).build()
-                }).build()
             // Google Play services adds the transition extras. The explicit receiver is not exported.
             val pending = PendingIntent.getBroadcast(ctx, 71, Intent(ctx, FenceReceiver::class.java).setAction(ACTION),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE)
-            client.addGeofences(request, pending).await()
-            settings.edit().putStringSet("activeFenceIds", places.map { it.id }.toSet()).apply()
-            report("${places.size} Arbeitsorte bei Google Play-Diensten registriert")
+            for (request in plan.requests()) client.addGeofences(request, pending).await()
+            settings.edit().putStringSet(ACTIVE_FENCES, plan.ids).putStringSet(FENCE_MARKERS, plan.markers).apply()
+            report("${plan.ids.size} Arbeitsorte bei Google Play-Diensten registriert")
             diagnose(ctx, DiagnosticEvent.GEO_REGISTERED)
             Result.success()
         } catch (e: CancellationException) {

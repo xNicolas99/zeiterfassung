@@ -358,7 +358,7 @@ private fun Today(rows: List<Entry>, go: (String) -> Unit) {
         Meter("Woche", updated(totals.filter { it.date in monday..monday.plusDays(6) }))
         Meter("Monat", updated(totals.filter { it.date.month == today.month }))
     }
-    val alerts = remember(rows,now/60_000) { warnings(rows,today) }
+    val alerts = remember(rows,now/60_000) { warnings(rows,today,now) }
     if (alerts.isNotEmpty() || abs(now-System.currentTimeMillis()) > 60_000) Panel("Zur Orientierung") {
         alerts.forEach { Text(it) }
         if (abs(now-System.currentTimeMillis()) > 60_000) Text("Systemzeit weicht vom laufenden Timer ab.")

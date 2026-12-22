@@ -163,14 +163,22 @@ internal fun newClockChange(
     require(kind in clockKinds && at <= chosen) { "Uhrzeit ist ungültig." }
     require(last == null || last.at <= at) { "Zuletzt gebuchte Zeit liegt später. Systemzeit prüfen." }
     val starting = kind == "START"
-    val assignment = if (starting) history.active().lastOrNull { it.kind == "PROFILE" }
+    val active = if (starting) history.active() else emptyList()
+    val assignment = if (starting) active.lastOrNull { it.kind == "PROFILE" }
         else clocks.lastOrNull { it.kind == "START" }
     val location = if (starting && place.isNotBlank()) place else assignment?.str("place").orEmpty()
     val employer = if (starting && (placeId.isNotBlank() || company.isNotBlank())) company
         else assignment?.str("company").orEmpty()
     val id = if (starting) placeId else assignment?.str("placeId").orEmpty()
+    // A profile may refer to a different workplace than a confirmed geofence.
+    // Profile selection stores a label and company, so ambiguous names are not enough.
+    val useDefaultMode = starting && placeId.isNotBlank() && (
+        assignment == null || place.isBlank() || assignment.str("place") != place || assignment.str("company") != company ||
+            active.any { it.kind == "PLACE" && it.id != placeId &&
+                it.str("name") == place && it.str("company") == company }
+        )
     val data = JSONObject().put("place",location).put("company",employer)
-        .put("mode",assignment?.str("mode").orEmpty().ifBlank { "Arbeit" })
+        .put("mode",if (useDefaultMode) "Arbeit" else assignment?.str("mode").orEmpty().ifBlank { "Arbeit" })
     if (id.isNotBlank()) data.put("placeId",id)
     if (reading.deviates) {
         data.put("wallTime",reading.wall).put("timerTime",reading.timer)
@@ -208,6 +216,7 @@ class Ledger @Inject constructor(private val db: JournalDb, @param:ApplicationCo
             require(old == null || old.kind == c.kind) { "Kennung ist bereits vergeben." }
             val row = Entry((previous?.seq ?: 0) + 1, c.id, c.kind, c.at, ZoneId.systemDefault().id,
                 now,c.source,c.reason,c.deleted,c.data.toString(),previous?.hash.orEmpty(),"",monotone,boot)
+            row.requireValidText()
             appended += row.copy(hash = row.digest())
         }
         if (events.any { it.kind in clockKinds }) validateClocks(history + appended, history.size.toLong())
@@ -274,7 +283,7 @@ class Ledger @Inject constructor(private val db: JournalDb, @param:ApplicationCo
         require(verifyChain(rows) && rows.take(local.size) == local) {
             "Abweichender Datenstand oder beschädigtes Archiv. Bestehende Daten bleiben unverändert."
         }
-        rows.forEach { JSONObject(it.payload); ZoneId.of(it.zone) }
+        rows.forEach { it.requireValidText(); JSONObject(it.payload); ZoneId.of(it.zone) }
         validateClocks(rows, rows.size.toLong())
         validateVacation(rows)
         context.bindTimers(timersToBind(rows, local.size.toLong()))

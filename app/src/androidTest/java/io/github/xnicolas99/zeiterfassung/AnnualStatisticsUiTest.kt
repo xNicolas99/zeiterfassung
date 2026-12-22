@@ -50,13 +50,13 @@ class AnnualStatisticsUiTest {
         }
     }
 
-    private fun layout(text: String): TextLayoutResult {
+    private fun layout(text: String, node: SemanticsNodeInteraction = ui.onNodeWithText(text)): TextLayoutResult {
         val results = mutableListOf<TextLayoutResult>()
-        val node = ui.onNodeWithText(text)
         node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
         // Compare the actual lines with the measured Compose node. The semantics
         // text layout can be reconstructed independently of the measured size.
         val size = node.fetchSemanticsNode().size
+        assertTrue("$text needs visible space", size.width > 0 && size.height > 0)
         return results.single().also { result ->
             assertEquals(text.length, result.getLineEnd(result.lineCount - 1))
             for (line in 0 until result.lineCount) {
@@ -70,6 +70,24 @@ class AnnualStatisticsUiTest {
         }
     }
 
+    private fun capture(fileName: String) {
+        if (InstrumentationRegistry.getArguments().getString("worklogUi") == "yes") {
+            val bitmap = ui.onNodeWithTag("statistics").captureToImage().asAndroidBitmap()
+            val cache = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir
+            File(cache, fileName).outputStream().use {
+                check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it))
+            }
+        }
+    }
+
+    private fun checkMonthLabels() {
+        for (month in listOf("September", "Dezember")) {
+            val label = ui.onAllNodesWithText(month)[0]
+            label.performScrollTo().assertIsDisplayed()
+            assertEquals(1, layout(month, label).lineCount)
+        }
+    }
+
     @Test fun annualStatisticsKeepLabelAndHoursIntactAt320DpAndLargeText() {
         val date = LocalDate.of(2026, 1, 1)
         val year = days(emptyList(), date, date.plusYears(1).minusDays(1))
@@ -79,16 +97,18 @@ class AnnualStatisticsUiTest {
         val hours = ui.onNodeWithText(value)
         hours.performScrollTo().assertIsDisplayed()
         label.assertIsDisplayed()
-        if (InstrumentationRegistry.getArguments().getString("worklogUi") == "yes") {
-            val bitmap = ui.onNodeWithTag("statistics").captureToImage().asAndroidBitmap()
-            val cache = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir
-            File(cache, "ui-annual.png").outputStream().use {
-                check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it))
-            }
-        }
+        ui.onNodeWithText("Gesamter Zeitraum").assertExists()
+        capture("ui-annual.png")
         assertEquals(1, layout("Haben / Soll").lineCount)
         assertEquals(1, layout(value).lineCount)
         assertTrue(hours.getUnclippedBoundsInRoot().top >= label.getUnclippedBoundsInRoot().bottom)
+        checkMonthLabels()
+    }
+
+    @Test fun annualBarsKeepMonthNamesIntactAt320DpAndDoubleTextSize() {
+        screen(320, 2f) { AnalysisPage(emptyList(), LocalDate.of(2026, 1, 1), {}, {}, "Jahr", {}) }
+        checkMonthLabels()
+        capture("ui-annual-bars.png")
     }
 
     @Test fun veryLargeTextKeepsLabelReadable() {
