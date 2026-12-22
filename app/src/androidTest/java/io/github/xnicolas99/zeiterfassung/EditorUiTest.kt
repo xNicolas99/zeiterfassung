@@ -56,6 +56,6 @@ class EditorUiTest {
         open("Zum PDF-Export")
         val year = LocalDate.now().year + 1
         ui.onNodeWithText("01.01.$year – 31.12.$year").assertExists()
-        ui.onNodeWithText("Urlaubsnachweis").assertIsOn()
+        ui.onNodeWithText("Urlaubsnachweis").assertIsSelected()
     }
 }
