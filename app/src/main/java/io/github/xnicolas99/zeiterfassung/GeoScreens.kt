@@ -233,6 +233,7 @@ private fun LocationSettings() {
     }
     fun change(key: String, value: Boolean) {
         settings.edit().putBoolean(key, value).apply()
+        if (!value) clearFenceAlerts(ctx)
         if (key == "geofencing") registerPlaces(ctx)
     }
     Panel("Standorterkennung") {
@@ -289,7 +290,12 @@ private fun PrivateTracking(revision: Int) {
             return
         }
         val editor = settings.edit().putBoolean("privateTrack", active)
-        if (active) editor.putInt("trackMinutes", interval!!).putInt("trackDays", retention!!)
+        if (active) {
+            editor.putInt("trackMinutes", interval!!).putInt("trackDays", retention!!)
+            if (!enabled) editor.putLong("trackStarted", System.currentTimeMillis())
+        } else {
+            editor.remove("trackAttempt").remove("trackGap").remove("trackStarted")
+        }
         editor.apply()
         registerPlaces(ctx)
         scope.launch(Dispatchers.IO) {

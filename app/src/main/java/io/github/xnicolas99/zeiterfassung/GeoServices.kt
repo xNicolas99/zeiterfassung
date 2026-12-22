@@ -196,6 +196,8 @@ class FenceReceiver : BroadcastReceiver() {
                         fix.accuracy?.takeIf { it.isFinite() }?.let { data.put("accuracy", it) }
                     }
                     val geo = log.put("GEO", at, data, source = "Geofence")
+                    // Even an uncertain transition supersedes the last actionable notification.
+                    clearFenceAlerts(context)
                     if (!uncertain) askToClock(context, geo, rows)
                 }
             }
@@ -205,7 +207,13 @@ class FenceReceiver : BroadcastReceiver() {
 
 private fun Entry.starting() = str("event") == "ENTER"
 
+internal fun clearFenceAlerts(ctx: Context) {
+    ctx.getSystemService(NotificationManager::class.java)?.cancel(NOTICE)
+    WorkManager.getInstance(ctx).cancelUniqueWork("fence-snooze")
+}
+
 internal fun pendingFence(ctx: Context, rows: List<Entry>): Entry? {
+    if (!prefs(ctx).getBoolean("geofencing", false)) return null
     val geo = rows.lastOrNull { it.kind == "GEO" && it.source == "Geofence" } ?: return null
     if (geo.deleted || System.currentTimeMillis() - geo.at !in 0L..43_200_000L) return null
     if (prefs(ctx).getString("skipFence", "") == geo.id || rows.any {
@@ -313,7 +321,8 @@ internal object PrivateTrace {
         }
         val days = prefs(ctx).getInt("trackDays", 7).coerceIn(1, 90)
         val now = System.currentTimeMillis()
-        val from = now - days * 86_400_000L
+        // A rapid off/on sequence must not bring a previous private trace back.
+        val from = maxOf(now - days * 86_400_000L, prefs(ctx).getLong("trackStarted", 0L))
         val old = try {
             file.openRead().bufferedReader().useLines { lines ->
                 lines.map {

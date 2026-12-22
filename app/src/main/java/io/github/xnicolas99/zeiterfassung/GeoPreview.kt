@@ -147,10 +147,13 @@ internal fun ImportPage(places: List<Workplace>, rows: List<Entry>) {
                 Toggle("Unveränderte Originaldatei mit SHA-256 aufbewahren", original) { original = it }
                 if (original) Text("Das Original kann private Wege enthalten. Es bleibt dauerhaft im App-Speicher und in vollständigen verschlüsselten Sicherungen.")
                 if (selected.isNotEmpty() && !busy) Action("${selected.size} Aufenthalte importieren") {
+                    // Capture consent at the tap, never from mutable UI state on the I/O thread.
+                    val ids = selected
+                    val retainOriginal = original
                     busy = true
                     scope.launch {
                         try {
-                            val count = withContext(Dispatchers.IO) { importVisits(ctx, draft, selected, original) }
+                            val count = withContext(Dispatchers.IO) { importVisits(ctx, draft, ids, retainOriginal) }
                             info = "$count Aufenthalte importiert. Keine Arbeit gebucht."
                             preview = null
                         } catch (_: Exception) {
@@ -225,6 +228,9 @@ fun LocationTimeline(rows: List<Entry>, date: LocalDate) {
             } else {
                 if (start.source == "Import") Text("Bis ${stamp(end)}")
                 val seconds = (end - start.at) / 1000
+                if (seconds > 86_400 || (visit.exit != null && visit.exit.boot != start.boot)) {
+                    Text("Langer Abstand oder Geräteneustart. Zwischen den Ereignissen können Messungen fehlen.")
+                }
                 Text("Geschätzter Aufenthalt · ${duration(seconds)}")
                 val overlap = clocks.windowed(2).filter { it[0].kind in setOf("START", "RESUME") }
                     .sumOf { pair -> (minOf(end, pair[1].at) - maxOf(start.at, pair[0].at)).coerceAtLeast(0L) }
