@@ -18,8 +18,11 @@ defaults:
 
 jobs:
   build:
-    if: github.repository == 'xNicolas99/zeiterfassung' && github.ref_type == 'tag' && vars.WORKLOG_RELEASE_ENABLED == 'true'
-    runs-on: [self-hosted, Linux, X64, zeiterfassung]
+    if: >-
+      github.repository == 'xNicolas99/zeiterfassung' &&
+      github.actor == 'xNicolas99' && github.ref_type == 'tag' &&
+      (github.event_name == 'workflow_dispatch' || github.event.created == true)
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     outputs:
       revision: ${{ steps.tag.outputs.revision }}
@@ -30,12 +33,21 @@ jobs:
           persist-credentials: false
       - name: Require existing stable tag on main
         id: tag
+        env:
+          ENABLED: ${{ vars.WORKLOG_AUTO_RELEASE_ENABLED }}
         run: |
           set -euo pipefail
+          [[ "$ENABLED" == true ]] || { echo "::error::Set up the protected WorkLog release environment first."; exit 1; }
+          test "$GITHUB_REF_PROTECTED" = true
+          test "$GITHUB_TRIGGERING_ACTOR" = xNicolas99
           [[ "$GITHUB_REF_NAME" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
           test "$(git rev-parse "$GITHUB_REF^{commit}")" = "$(git rev-parse HEAD)"
           git merge-base --is-ancestor HEAD origin/main
-          echo "revision=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          revision="$(git rev-parse HEAD)"
+          test "$revision" = "$(git rev-parse "$GITHUB_SHA^{commit}")"
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
+      - name: Test release setup without GitHub credentials
+        run: python3 -B -m unittest discover -s scripts/tests
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
@@ -54,18 +66,23 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  sign:
+  inspect:
     needs: build
-    runs-on: ubuntu-latest
+    env:
+      REVISION: ${{ needs.build.outputs.revision }}
+    outputs:
+      digest: ${{ steps.apk.outputs.digest }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
-    environment: release
-    permissions: {}
+    permissions:
+      contents: read
     steps:
       # No source checkout, Gradle execution or repository scripts in this job.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: unsigned
-      - name: Align unsigned APK
+      - name: Check the unsigned APK before allowing signing
+        id: apk
         run: |
           set -euo pipefail
           tools="$ANDROID_HOME/build-tools/36.0.0"
@@ -73,26 +90,85 @@ jobs:
             "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" 'build-tools;36.0.0'
           fi
           "$tools/zipalign" -P 16 4 app-release-unsigned.apk aligned.apk
+          "$tools/aapt2" dump badging aligned.apk > package.txt
+          grep -Fq "package: name='io.github.xnicolas99.zeiterfassung' " package.txt
+          if grep -q '^application-debuggable' package.txt; then exit 1; fi
+          grep -Fxq "native-code: 'arm64-v8a' 'armeabi-v7a' 'x86' 'x86_64'" package.txt
+          unzip -p aligned.apk META-INF/version-control-info.textproto | grep -F "revision: \"$REVISION\""
+          code="$(sed -n "s/^package: .*versionCode='\([0-9]*\)'.*/\1/p" package.txt)"
+          name="$(sed -n "s/^package: .*versionName='\([^']*\)'.*/\1/p" package.txt)"
+          [[ "$code" =~ ^[1-9][0-9]{0,9}$ ]] && (( code <= 2100000000 )) || exit 1
+          test "v$name" = "$GITHUB_REF_NAME"
+          test "$(stat -c '%s' aligned.apk)" -le 209715200
+          echo "digest=$(sha256sum aligned.apk | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          jq -n --argjson code "$code" '{versionCode:$code}' > update.json
+      - &check_history
+        name: Reject moved tags, duplicate releases and non-increasing version codes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GH_REPO/commits/tags/$GITHUB_REF_NAME" --jq .sha)" = "$REVISION"
+          code="$(jq -er .versionCode update.json)"
+          [[ "$code" =~ ^[1-9][0-9]{0,9}$ ]]
+          gh api --paginate "repos/$GH_REPO/releases?per_page=100" | jq -s 'add' > history.json
+          jq -e --arg tag "$GITHUB_REF_NAME" 'type == "array" and all(.[]; .tag_name != $tag)' history.json
+          jq -e --arg version "${GITHUB_REF_NAME#v}" '
+            ($version | split(".") | map(tonumber)) as $next |
+            all(.[] | select(.draft == false and .prerelease == false);
+                (.tag_name | ltrimstr("v") | split(".") | map(tonumber)) < $next)' history.json
+          jq -r '.[] | select(.draft == false and .prerelease == false) |
+            [.assets[] | select(.name == "update.json") | .id] |
+            if length == 1 then .[0] else error("Missing release manifest") end' history.json > asset-ids
+          while read -r id; do
+            [[ "$id" =~ ^[0-9]+$ ]]
+            gh api "repos/$GH_REPO/releases/assets/$id" -H 'Accept: application/octet-stream' |
+              jq -e --argjson new "$code" '.applicationId == "io.github.xnicolas99.zeiterfassung" and
+                (.versionCode | type == "number" and floor == . and . > 0 and . < $new)'
+          done < asset-ids
+
+  sign:
+    needs: inspect
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: worklog-production
+    permissions: {}
+    steps:
+      # No source checkout, Gradle execution or repository scripts in this job.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: unsigned
+      - name: Align unsigned APK
+        env:
+          CHECKED_DIGEST: ${{ needs.inspect.outputs.digest }}
+        run: |
+          set -euo pipefail
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          if [[ ! -x "$tools/zipalign" || ! -x "$tools/apksigner" || ! -x "$tools/aapt2" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" 'build-tools;36.0.0'
+          fi
+          "$tools/zipalign" -P 16 4 app-release-unsigned.apk aligned.apk
+          test "$(sha256sum aligned.apk | cut -d' ' -f1)" = "$CHECKED_DIGEST"
           echo "$tools" >> "$GITHUB_PATH"
       - name: Sign on isolated runner
         env:
           STORE: ${{ secrets.ANDROID_KEYSTORE_B64 }}
           STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           set -euo pipefail
+          : "${STORE:?Missing ANDROID_KEYSTORE_B64}" "${STORE_PASSWORD:?Missing ANDROID_KEYSTORE_PASSWORD}"
           umask 077
           key="$(mktemp "$RUNNER_TEMP/worklog.XXXXXX")"
           trap 'shred -u "$key"' EXIT
           printf '%s' "$STORE" | base64 --decode > "$key"
           unset STORE
-          apksigner sign --ks "$key" --ks-key-alias "$KEY_ALIAS" \
-            --ks-pass env:STORE_PASSWORD --key-pass env:KEY_PASSWORD \
+          apksigner sign --ks "$key" --ks-type PKCS12 --ks-key-alias worklog \
+            --ks-pass env:STORE_PASSWORD \
             --v4-signing-enabled false --out WorkLog.apk aligned.apk
       - name: Verify certificate, alignment, package and version from signed bytes
         env:
-          EXPECTED: ${{ vars.ANDROID_SIGNING_CERT_SHA256 }}
+          EXPECTED: 10b3573fc8693d447990ad21c5febf3d5ae41128f50b822c1b22f63bc60e6c58
         run: |
           set -euo pipefail
           zipalign -c -P 16 4 WorkLog.apk
@@ -127,7 +203,9 @@ jobs:
 
   publish:
     needs: [build, sign]
-    runs-on: ubuntu-latest
+    env:
+      REVISION: ${{ needs.build.outputs.revision }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: write
@@ -135,31 +213,41 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: signed
-      - name: Reject moved tags, duplicate releases and non-increasing version codes
+      - *check_history
+      - name: Verify the draft assets and publish the stable release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          REVISION: ${{ needs.build.outputs.revision }}
         run: |
           set -euo pipefail
-          test "$(gh api "repos/$GH_REPO/commits/$GITHUB_REF_NAME" --jq .sha)" = "$REVISION"
           sha256sum --check WorkLog.apk.sha256
           test "$(jq -er .sha256 update.json)" = "$(cut -d' ' -f1 WorkLog.apk.sha256)"
           test "$(jq -er .sizeBytes update.json)" = "$(stat -c '%s' WorkLog.apk)"
-          code="$(jq -er .versionCode update.json)"
-          gh api --paginate "repos/$GH_REPO/releases?per_page=100" | jq -s 'add' > history.json
-          jq -e --arg tag "$GITHUB_REF_NAME" 'type == "array" and all(.[]; .tag_name != $tag)' history.json
-          jq -r '.[] | select(.draft == false and .prerelease == false) |
-            [.assets[] | select(.name == "update.json") | .id] |
-            if length == 1 then .[0] else error("Missing release manifest") end' history.json > asset-ids
-          while read -r id; do
-            [[ "$id" =~ ^[0-9]+$ ]]
-            gh api "repos/$GH_REPO/releases/assets/$id" -H 'Accept: application/octet-stream' |
-              jq -e --argjson new "$code" '.applicationId == "io.github.xnicolas99.zeiterfassung" and
-                (.versionCode | type == "number" and floor == . and . > 0 and . < $new)'
-          done < asset-ids
+          jq -e --arg tag "$GITHUB_REF_NAME" '
+            .schemaVersion == 1 and .applicationId == "io.github.xnicolas99.zeiterfassung" and
+            .apkAsset == "WorkLog.apk" and ("v" + .versionName) == $tag' update.json
           gh release create "$GITHUB_REF_NAME" --draft --verify-tag --generate-notes \
             WorkLog.apk WorkLog.apk.sha256 update.json
-          gh release view "$GITHUB_REF_NAME" --json assets |
-            jq -e '([.assets[].name] | sort) == ["WorkLog.apk","WorkLog.apk.sha256","update.json"]'
-          gh release edit "$GITHUB_REF_NAME" --draft=false --latest
+          gh api --paginate "repos/$GH_REPO/releases?per_page=100" | jq -se --arg tag "$GITHUB_REF_NAME" '
+            add | map(select(.tag_name == $tag)) | select(length == 1) | .[0] |
+            select(.draft and (.prerelease | not) and
+              (([.assets[].name] | sort) == ["WorkLog.apk","WorkLog.apk.sha256","update.json"]))' > draft.json
+          for file in WorkLog.apk WorkLog.apk.sha256 update.json; do
+            jq -e --arg file "$file" --arg digest "sha256:$(sha256sum "$file" | cut -d' ' -f1)" \
+              --argjson size "$(stat -c '%s' "$file")" '
+              any(.assets[]; .name == $file and .state == "uploaded" and
+                             .digest == $digest and .size == $size)' draft.json
+          done
+          test "$(gh api "repos/$GH_REPO/commits/tags/$GITHUB_REF_NAME" --jq .sha)" = "$REVISION"
+          id="$(jq -er .id draft.json)"
+          gh api -X PATCH "repos/$GH_REPO/releases/$id" -F draft=false -F prerelease=false -f make_latest=true --silent
+          for seconds in 0 2 4 8 16 30; do
+            sleep "$seconds"
+            if [[ "$(gh api "repos/$GH_REPO/releases/latest" --jq .id)" == "$id" ]] &&
+              curl -fsSL --max-time 30 --proto '=https' --proto-redir '=https' \
+                "https://github.com/$GH_REPO/releases/download/$GITHUB_REF_NAME/update.json" | cmp - update.json; then
+              exit 0
+            fi
+          done
+          echo "::error::Release published, but public update feed verification failed. Check before retrying."
+          exit 1

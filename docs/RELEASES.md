@@ -66,35 +66,40 @@ Der Updater folgt für Release-Dateien nur HTTPS-Weiterleitungen auf ausgewählt
 
 ## Einmalige Freigabe der Release-Pipeline
 
-[WorkLog v1.0.0](https://github.com/xNicolas99/zeiterfassung/releases/tag/v1.0.0) verwendet den dauerhaften Signaturschlüssel. Der SHA-256-Fingerabdruck des **Zertifikats** lautet `10b3573fc8693d447990ad21c5febf3d5ae41128f50b822c1b22f63bc60e6c58`. Für alle Folgeversionen diesen Schlüssel beibehalten. Die Versionsnummer muss über 1.0.0 liegen und der Versionscode größer als 4 sein.
+[WorkLog 1.0.0](https://github.com/xNicolas99/zeiterfassung/releases/tag/v1.0.0) und [1.0.1](https://github.com/xNicolas99/zeiterfassung/releases/tag/v1.0.1) wurden außerhalb von GitHub mit demselben dauerhaften Schlüssel signiert. Der öffentliche SHA-256-Fingerabdruck des Zertifikats ist `10b3573fc8693d447990ad21c5febf3d5ae41128f50b822c1b22f63bc60e6c58`. Den Keystore `WorkLog.p12` und das Passwort getrennt sichern. Ein neuer Schlüssel wäre mit den installierten Apps nicht kompatibel.
 
-Die erste stabile APK wurde außerhalb von GitHub signiert. Der [temporäre Veröffentlichungsjob](https://github.com/xNicolas99/zeiterfassung/actions/runs/51037301502) erhielt nur die öffentlichen Dateiunterschiede zum bytegleichen unsignierten Build. Vor der Freigabe wurden die rekonstruierten Dateien aus dem Entwurf gegen die lokalen Originale geprüft. Der private Schlüssel blieb außerhalb von GitHub.
+### Einrichtung durch den Eigentümer
 
-**Noch einzurichten** ist die geschützte Signierumgebung für kommende Veröffentlichungen. Die [Release-Pipeline](../.github/workflows/release.yml) bleibt ohne die Repository-Variable `WORKLOG_RELEASE_ENABLED=true` inaktiv. Eine Release-Freigabe erfolgt gesondert durch den Eigentümer.
+Auf einem vertrauenswürdigen Rechner mit Git, [GitHub CLI](https://cli.github.com/), Python 3 und JDK 17 mit `keytool` ausführen. Die bestehende PKCS12-Datei muss außerhalb des Projektordners liegen. Das Passwort wird nur im lokalen Terminal verdeckt abgefragt. Keine Passwörter oder Schlüssel an einen Chat, an ein Issue oder als Workflow-Eingaben senden.
 
-1. Für WorkLog den bestehenden Keystore prüfen. Nur bei einem eigenständigen neuen Produkt auf einem vertrauenswürdigen Offline-Rechner außerhalb des Repositorys einen privaten Keystore erzeugen. Das folgende Beispiel lässt Passwörter interaktiv abfragen.
+1. Als `xNicolas99` mit Administratorrechten bei GitHub anmelden und den aktuellen Stand von `main` auschecken. Bei einem vorhandenen Checkout im Projektordner stattdessen `git switch main` und `git pull --ff-only` verwenden.
+
    ```bash
-   umask 077
-   keytool -genkeypair -storetype PKCS12 -keystore WorkLog.p12 \
-     -alias worklog -keyalg RSA -keysize 4096 -validity 15000
-   keytool -list -v -keystore WorkLog.p12 -alias worklog
+   gh auth login --hostname github.com --web
+   gh repo clone xNicolas99/zeiterfassung
+   cd zeiterfassung
    ```
-   Bei PKCS12 wird üblicherweise dasselbe Passwort für Schlüssel und Speicher genutzt. Der Zertifikatsinhalt ist öffentlich, daher keine privaten Namen oder Adressen eintragen. Das Zertifikat und seinen öffentlichen SHA-256-Fingerabdruck getrennt prüfen. Verschlüsselte Sicherungskopien des Keystores offline auf getrennten Medien aufbewahren, Zugangsdaten gesondert sichern und eine Wiederherstellung testen. Bei Schlüsselverlust sind reguläre Updates gefährdet.
-2. In GitHub `main`, Tags `v*` sowie Änderungen an Workflows und Buildskripten schützen. Für die Umgebung `release` vertrauenswürdige Prüfer und eine Beschränkung auf geschützte Versionstags einrichten. Keine Signatur-Secrets an PRs, ungeprüfte Branches oder Forks geben.
-3. Die vier **Environment Secrets** aus einem vertrauenswürdigen Terminal setzen. Der folgende Aufruf liest den Keystore direkt in die Eingabe der GitHub CLI. Die übrigen Werte werden interaktiv eingegeben. Base64 ist keine Verschlüsselung.
-   ```bash
-   export GH_REPO=xNicolas99/zeiterfassung
-   base64 < WorkLog.p12 | tr -d '\n' | gh secret set ANDROID_KEYSTORE_B64 --env release
-   gh secret set ANDROID_KEYSTORE_PASSWORD --env release
-   gh secret set ANDROID_KEY_ALIAS --env release
-   gh secret set ANDROID_KEY_PASSWORD --env release
-   ```
-   Zusätzlich den unabhängig verifizierten öffentlichen SHA-256-Zertifikatfingerabdruck als Umgebungsvariable `ANDROID_SIGNING_CERT_SHA256` eintragen. Erst nach fachlicher Freigabe die Repository-Variable `WORKLOG_RELEASE_ENABLED` aktivieren.
-4. Vor jeder Veröffentlichung in `app/build.gradle.kts` eine neue semantische Versionsnummer und einen strikt höheren `versionCode` eintragen. Geprüfte Änderungen in `main` übernehmen. Tests, Lint, Migration, Backup und Wiederherstellung sowie Installation auf einem geeigneten Testgerät einschließlich HyperOS überprüfen.
-5. Nur nach ausdrücklicher Freigabe einen passenden, geschützten Tag am geprüften Commit anlegen. Der Workflow läuft beim Push eines solchen Tags oder manuell über `workflow_dispatch` **mit dem bestehenden Tag als Ref**. Der Build prüft Tag und Abstammung aus `main`, validiert den Gradle-Wrapper und führt die Projektprüfungen und den unsignierten Release-Build aus.
-6. Erst nach der Genehmigung in der Umgebung `release` signiert ein getrennter Runner ohne Repository-Checkout die ausgerichtete APK. Er prüft Signatur und Metadaten und erzeugt die beiden Begleitdateien. Nur der letzte Job erhält `contents: write`. Er überprüft den Commit, vergleicht den Versionscode mit allen früheren stabilen Manifesten und veröffentlicht den Entwurf mit automatisch erzeugten Versionshinweisen nach Prüfung der Assetliste. Fehlgeschlagene Entwürfe müssen geprüft werden. Keine bestehende Veröffentlichung überschreiben.
 
-Der manuelle [Android-Check](../.github/workflows/android-check.yml) ist vom Release getrennt. Reguläre Tests und Test-APKs entstehen lokal bzw. in Codex Cloud. Die Pipeline allein beweist weder einen erfolgreichen produktiven Signaturvorgang noch einen erfolgreichen Gerätewechsel. Die Versionen der Werkzeuge sind festgelegt. Eine bitgenaue Reproduzierbarkeit signierter APKs auf unterschiedlichen Runnern ist nicht nachgewiesen.
+2. Den [Workflow](../.github/workflows/release.yml) und das [Einrichtungsskript](../scripts/setup-signing.py) prüfen. Anschließend den Pfad zur bereits gesicherten Datei einsetzen. Unter Windows bei Bedarf `py -3` anstelle von `python3` verwenden.
+
+   ```bash
+   python3 scripts/setup-signing.py "/Pfad/zur/WorkLog.p12"
+   ```
+
+3. In [Environments → worklog-production](https://github.com/xNicolas99/zeiterfassung/settings/environments) die Tag-Beschränkung und die beiden Secret-Namen prüfen. In [Actions → Variables](https://github.com/xNicolas99/zeiterfassung/settings/variables/actions) muss `WORKLOG_AUTO_RELEASE_ENABLED` den Wert `true` haben. Die Einrichtung legt weder einen Tag noch eine neue App-Version an.
+
+Das Skript prüft Konto, Repository, Workflow auf `main`, Schlüsselalias `worklog` und Fingerabdruck. Es legt den aktiven GitHub-Regelsatz `WorkLog release tags` für `v*.*.*` an. Nur Repository-Administratoren können diese Tags erstellen, ändern oder löschen. Das gilt auch für passende RC-Tags. Die separate Umgebung `worklog-production` wird von den früheren Workflows auf den Tags bis 1.0.1 nicht verwendet. Sie akzeptiert ausschließlich Tags dieses Musters. Die GitHub CLI verschlüsselt `ANDROID_KEYSTORE_B64` und `ANDROID_KEYSTORE_PASSWORD` lokal für diese Umgebung. Das Skript setzt den Freigabeschalter zuletzt. Es verändert keine vorhandenen abweichenden Schutzregeln. Bereits eingerichtete manuelle Genehmigungen bleiben wirksam.
+
+Bei HTTP 403 braucht die angemeldete Identität die Rechte zum Verwalten der Regelsätze, Umgebungen, Umgebungs-Secrets und Actions-Variablen. Ein normaler Git-Push reicht dafür nicht aus. Nach einer unterbrochenen Übertragung zuerst die Einstellungen prüfen. Nur wenn die Freigabe inaktiv ist und beide Secret-Werte ausdrücklich erneut geschrieben werden sollen, denselben Aufruf mit `--resume` wiederholen. GitHub zeigt die gespeicherten Werte später nicht an. Für eine Sperre `WORKLOG_AUTO_RELEASE_ENABLED` auf `false` setzen.
+
+### Künftige Updates
+
+1. In `app/build.gradle.kts` `versionName` und `versionCode` gegenüber **allen** stabilen Releases erhöhen. Auf 1.0.1 (5) kann beispielsweise 1.0.2 (6) folgen. Den [Android-Check](../.github/workflows/android-check.yml) einschließlich der Android-Tests ausführen und die geprüften Änderungen nach `main` übernehmen.
+2. Erst zur Veröffentlichung als Eigentümer den passenden Tag `v<versionName>` auf dem geprüften Commit anlegen und zu GitHub pushen. Das ist die Freigabe für die automatische Signierung und Veröffentlichung. Branch-Pushes, Pull Requests und RC-Tags lösen den stabilen Workflow nicht aus. Bei einem vorübergehenden Fehler kann der Eigentümer den Workflow mit dem bestehenden stabilen Tag erneut starten.
+3. Der [Release-Workflow](../.github/workflows/release.yml) prüft Tag, Commit, Zugehörigkeit zu `main`, Tests, Lint, Paket, ABI, Versionsname, numerischen Code und Release-Historie. Build und Vorprüfung laufen auf eigenen GitHub-Runnern ohne Signaturschlüssel. Nur der isolierte Signierjob erhält die beiden Secrets. Er führt keine Projektskripte aus und prüft vor der Signierung die Bytegleichheit mit der Vorprüfung. Das installierte Zertifikat, die Paket-ID und das Update-Manifest werden anhand der signierten APK verifiziert.
+4. Nur der letzte Job darf Releases schreiben. Er prüft die drei hochgeladenen Dateien im Entwurf anhand von Name, Zustand, Größe und SHA-256. Anschließend veröffentlicht er die Version als jüngste stabile Ausgabe und vergleicht das öffentlich heruntergeladene Manifest. Ein vorhandener Entwurf mit demselben Tag blockiert einen neuen Lauf. Bei einem Fehler zuerst auf GitHub den Entwurf oder die bereits öffentliche Ausgabe prüfen. Eine bestehende Veröffentlichung niemals überschreiben.
+
+Der manuelle Android-Check ist von der Produktion getrennt. Das Anlegen der Secrets bestätigt die Konfiguration. Der erste echte Lauf mit einem neuen stabilen Tag bestätigt die produktive Signierung. Die Installation auf dem Telefon erfordert weiterhin die Android-Bestätigung.
 
 ## Prüfplan
 
