@@ -21,19 +21,19 @@ jobs:
         with:
           name: v101-aligned
           github-token: ${{ github.token }}
-          run-id: 51058854148
+          run-id: 51061746972
       - name: Require exact output from the pinned WorkLog build
         run: |
           set -euo pipefail
-          echo '22ccd6f969534a30df3475eaad11a2263d8d425512ec2b8c840407cbee69fab1  WorkLog-aligned.apk' | sha256sum --check
-          unzip -p WorkLog-aligned.apk META-INF/version-control-info.textproto | grep -F '11130c1d90a349348eca43e26995f2838a2b43aa'
+          echo '13dcbaebc40be0ab36c7f1762b0306c2c92b3faaa491096aeda5b051b1a132a0  WorkLog-aligned.apk' | sha256sum --check
+          unzip -p WorkLog-aligned.apk META-INF/version-control-info.textproto | grep -F 'c0618bc494d7ae7f990d59bb2f51b37ac37ad7b0'
       - name: Reassemble the locally signed APK and verify the exact signed bytes
         run: |
           set -euo pipefail
           jq -er '.inputs.public_apk_delta' "$GITHUB_EVENT_PATH" | base64 --decode > signed.apk.zst
-          echo '70958b6354bad6c1d8f40229594037704bfe2201b1c09c2feb9502e59d577721  signed.apk.zst' | sha256sum --check
+          echo 'b4abc322944770f8c830ae517e392101268e309f0aa6b176a7dab833c93f48ba  signed.apk.zst' | sha256sum --check
           zstd -qd --patch-from=WorkLog-aligned.apk signed.apk.zst -o WorkLog.apk
-          echo 'f18a4b5235614e5f30a4be398c340b12d767f9a191a175e1ba8f0d0fe1946c3f  WorkLog.apk' > WorkLog.apk.sha256
+          echo '497d23afb5a85237ba214c1d90d7aaff970a349e90228d6f1fdf4de8de789ba6  WorkLog.apk' > WorkLog.apk.sha256
           sha256sum --check WorkLog.apk.sha256
           tools="$ANDROID_HOME/build-tools/36.0.0"
           "$tools/zipalign" -P 16 -c 4 WorkLog.apk

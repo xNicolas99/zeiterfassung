@@ -61,6 +61,7 @@ def click_node(n):
     tap((l+r)/2,(t+b)/2)
 def swipe(down=True):
     y1,y2=(.75,.31) if down else (.32,.74)
+    if case=='compact': y1,y2=(.63,.32) if down else (.32,.63)
     sh('input','swipe',width//2,int(height*y1),width//2,int(height*y2),410)
     pause(.65)
 def key(k):
@@ -236,6 +237,7 @@ def compact():
     shot('days')
     rotate(1)
     shot('landscape')
+    for _ in range(3): swipe(False)
     for attempt in range(10):
         fields=[n for n in tree() if n.get('class').endswith('EditText') and bounds(n)[3]-bounds(n)[1]>15]
         if fields:
@@ -327,6 +329,7 @@ def recovery():
     press('Sicherungsdatei prüfen',4);pause(2)
     picker(lambda s:s.startswith('worklog-') or s.endswith('.wlb'))
     press('Timer bestätigen und wiederherstellen',4);pause(5)
+    for _ in range(2): swipe(False)
     find('Wiederhergestellt*',2)
     open_app()
     settings('Erinnerungen','restored')

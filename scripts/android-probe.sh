@@ -73,8 +73,9 @@ done
 # sys.boot_completed can precede the launcher by several seconds on a busy AVD.
 # Only handle a stuck Pixel Launcher before instrumentation. Never dismiss app dialogs.
 for attempt in {1..8}; do
-    if device shell uiautomator dump /data/local/tmp/worklog-home.xml >/dev/null 2>&1; then
-        home="$(device shell cat /data/local/tmp/worklog-home.xml)"
+    # On a cold boot uiautomator can exit zero even when it produced no file.
+    if device shell uiautomator dump /data/local/tmp/worklog-home.xml 2>/dev/null | grep -F 'dumped to' >/dev/null &&
+       home="$(device shell cat /data/local/tmp/worklog-home.xml 2>/dev/null)"; then
         if [[ "$home" == *"Pixel Launcher isn"* && "$home" == *"responding"* && "$home" == *'package="android"'* ]]; then
             device shell am force-stop com.google.android.apps.nexuslauncher
             device shell input keyevent KEYCODE_HOME
@@ -85,7 +86,7 @@ for attempt in {1..8}; do
     sleep 2
 done
 
-echo "f18a4b5235614e5f30a4be398c340b12d767f9a191a175e1ba8f0d0fe1946c3f  $3" | sha256sum --check
+echo "497d23afb5a85237ba214c1d90d7aaff970a349e90228d6f1fdf4de8de789ba6  $3" | sha256sum --check
 if [[ "$AUDIT_CASE" == upgrade ]]; then
     device install "$apks/WorkLog.apk"
 else
