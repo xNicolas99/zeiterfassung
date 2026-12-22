@@ -175,6 +175,15 @@ class Ledger @Inject constructor(private val db: JournalDb, @param:ApplicationCo
         }
     }
 
+    suspend fun workStart(at: Long, expectedStartSeq: Long?, reason: String) {
+        write { listOf(workStartChange(it, at, expectedStartSeq, reason, System.currentTimeMillis())) }
+    }
+
+    // Both halves of the break belong to one transaction. No open pause can survive a crash.
+    internal suspend fun updatePause(window: InstallWindow, installedAt: Long) {
+        write { rows -> updatePauseChanges(rows, window, installedAt) }
+    }
+
     suspend fun shift(start: Long, end: Long, place: String = "", company: String = "",
                       mode: String = "Arbeit", source: String = "Manuell") {
         require(end > start && end <= System.currentTimeMillis()) { "Ende muss nach Beginn und in der Vergangenheit liegen." }

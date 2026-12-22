@@ -104,14 +104,16 @@ internal fun ImportPage(places: List<Workplace>, rows: List<Entry>) {
                 try {
                     preview = withContext(Dispatchers.IO) { load(ctx, uri, places) }
                     info = ""
-                } catch (_: JSONException) {
-                    info = "Ungültiges JSON. Erwartet wird ein einzelner UTF-8-Export."
-                } catch (_: SAXException) {
-                    info = "GPX ist fehlerhaft oder enthält externe Datenquellen."
-                } catch (e: IllegalArgumentException) {
-                    info = e.message ?: "Ungültige Standortdatei."
-                } catch (_: Exception) {
-                    info = "Datei nicht lesbar. Bitte Format und Zugriffsrechte prüfen."
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    diagnose(ctx, DiagnosticEvent.GEO_IMPORT_FAILED)
+                    info = when (e) {
+                        is JSONException -> "Ungültiges JSON. Erwartet wird ein einzelner UTF-8-Export."
+                        is SAXException -> "GPX ist fehlerhaft oder enthält externe Datenquellen."
+                        is IllegalArgumentException -> e.message ?: "Ungültige Standortdatei."
+                        else -> "Datei nicht lesbar. Bitte Format und Zugriffsrechte prüfen."
+                    }
                 } finally {
                     busy = false
                 }
@@ -156,7 +158,10 @@ internal fun ImportPage(places: List<Workplace>, rows: List<Entry>) {
                             val count = withContext(Dispatchers.IO) { importVisits(ctx, draft, ids, retainOriginal) }
                             info = "$count Aufenthalte importiert. Keine Arbeit gebucht."
                             preview = null
+                        } catch (e: CancellationException) {
+                            throw e
                         } catch (_: Exception) {
+                            diagnose(ctx, DiagnosticEvent.GEO_IMPORT_FAILED)
                             info = "Import fehlgeschlagen. Prüfe Speicherplatz und lade die Vorschau erneut."
                         } finally {
                             busy = false
@@ -271,6 +276,7 @@ private fun TraceTimeline(date: LocalDate) {
     val points by produceState<List<PointFix>?>(null, date) {
         value = withContext(Dispatchers.IO) {
             runCatching { PrivateTrace.samples(ctx).filter { it.time in date.ms() until date.plusDays(1).ms() } }
+                .onFailure { diagnose(ctx, DiagnosticEvent.GEO_TRACE_FAILED) }
                 .getOrNull()
         }
     }

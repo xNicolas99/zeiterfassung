@@ -246,6 +246,7 @@ class DailyBackupWorker(appContext: Context, params: WorkerParameters) : Corouti
         val file = try {
             createVersion(ctx, vault.passphrase())
         } catch (_: Exception) {
+            diagnose(ctx, DiagnosticEvent.DAILY_FAILED)
             config.edit().putString("backupResult", "Lokale Sicherung fehlgeschlagen").apply()
             return@withContext Result.failure()
         }
@@ -254,6 +255,7 @@ class DailyBackupWorker(appContext: Context, params: WorkerParameters) : Corouti
                 vault.upload(file)
                 "Lokal geprüft und hochgeladen"
             } catch (_: Exception) {
+                diagnose(ctx, DiagnosticEvent.CLOUD_FAILED)
                 "Lokal geprüft, WebDAV fehlgeschlagen"
             }
         } else "Lokal geprüft"

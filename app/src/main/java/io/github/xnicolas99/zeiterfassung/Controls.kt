@@ -136,6 +136,7 @@ class Writer(val context: Context, private val scope: CoroutineScope) {
                 after()
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
+                diagnose(context, if (e is IllegalArgumentException) DiagnosticEvent.SAVE_REJECTED else DiagnosticEvent.SAVE_FAILED)
                 context.tell(if (e is IllegalArgumentException || e is IllegalStateException)
                     e.message ?: "Bitte Eingaben prüfen." else "Speichern fehlgeschlagen. Speicher und Berechtigungen prüfen.")
             } finally { saving = false }

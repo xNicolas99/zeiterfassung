@@ -15,8 +15,10 @@ import android.location.LocationManager
 import android.os.Build
 import android.util.AtomicFile
 import androidx.work.*
+import com.google.android.gms.common.api.ApiException
 import com.google.android.gms.location.CurrentLocationRequest
 import com.google.android.gms.location.Geofence
+import com.google.android.gms.location.GeofenceStatusCodes
 import com.google.android.gms.location.GeofencingEvent
 import com.google.android.gms.location.GeofencingRequest
 import com.google.android.gms.location.LocationServices
@@ -37,6 +39,28 @@ internal fun Context.canLocate(background: Boolean) =
 
 internal fun Context.locationOn() = getSystemService(LocationManager::class.java)?.isLocationEnabled == true
 
+// Inspect only at the point of use. The UI also reads permission state during recomposition.
+private fun Context.locationBlocker(background: Boolean): DiagnosticEvent? = when {
+    !canLocate(false) -> DiagnosticEvent.GEO_FINE_MISSING
+    background && !canLocate(true) -> DiagnosticEvent.GEO_BACKGROUND_MISSING
+    !locationOn() -> DiagnosticEvent.GEO_PROVIDER_OFF
+    else -> null
+}
+
+// Never pass provider messages, request IDs, or unrecognized values into the diagnostic log.
+private fun diagnoseFenceFailure(ctx: Context, phase: DiagnosticEvent, status: Int?) {
+    diagnose(ctx, phase)
+    val cause = when (status) {
+        GeofenceStatusCodes.GEOFENCE_NOT_AVAILABLE -> DiagnosticEvent.GEO_UNAVAILABLE
+        GeofenceStatusCodes.GEOFENCE_TOO_MANY_GEOFENCES -> DiagnosticEvent.GEO_TOO_MANY
+        GeofenceStatusCodes.GEOFENCE_TOO_MANY_PENDING_INTENTS -> DiagnosticEvent.GEO_TOO_MANY_INTENTS
+        GeofenceStatusCodes.GEOFENCE_INSUFFICIENT_LOCATION_PERMISSION -> DiagnosticEvent.GEO_PERMISSION_INSUFFICIENT
+        GeofenceStatusCodes.GEOFENCE_REQUEST_TOO_FREQUENT -> DiagnosticEvent.GEO_TOO_FREQUENT
+        else -> return
+    }
+    diagnose(ctx, cause)
+}
+
 private val geoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 private val eventLock = Mutex()
 private val registrationLock = Mutex()
@@ -49,16 +73,37 @@ private fun Location.fix() = PointFix(latitude, longitude, time, accuracy.takeIf
 
 @SuppressLint("MissingPermission")
 internal suspend fun currentFix(context: Context, background: Boolean): PointFix? {
-    if (!context.canLocate(background) || !context.locationOn()) return null
     val token = CancellationTokenSource()
     return try {
+        context.locationBlocker(background)?.let {
+            diagnose(context, it)
+            return null
+        }
         val request = CurrentLocationRequest.Builder()
             .setPriority(if (background) Priority.PRIORITY_BALANCED_POWER_ACCURACY else Priority.PRIORITY_HIGH_ACCURACY)
             .setMaxUpdateAgeMillis(30_000).setDurationMillis(30_000).build()
-        LocationServices.getFusedLocationProviderClient(context)
-            .getCurrentLocation(request, token.token).await()?.fix()?.takeIf {
-                it.valid() && System.currentTimeMillis() - it.time in 0L..60_000L
+        val fix = LocationServices.getFusedLocationProviderClient(context)
+            .getCurrentLocation(request, token.token).await()?.fix()
+        when {
+            fix == null -> {
+                diagnose(context, DiagnosticEvent.GEO_FIX_EMPTY)
+                null
             }
+            !fix.valid() || System.currentTimeMillis() - fix.time !in 0L..60_000L -> {
+                diagnose(context, DiagnosticEvent.GEO_FIX_INVALID)
+                null
+            }
+            else -> {
+                // A background attempt reports success only after persistence in TrackWorker.
+                if (!background) diagnose(context, DiagnosticEvent.GEO_FIX_OK)
+                fix
+            }
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        diagnose(context, DiagnosticEvent.GEO_FIX_FAILED)
+        null
     } finally {
         token.cancel()
     }
@@ -77,7 +122,9 @@ fun registerPlaces(context: Context) {
     } else {
         wm.cancelUniqueWork(TRACK)
         val app = context.applicationContext
-        geoScope.launch { runCatching { PrivateTrace.samples(app) } }
+        geoScope.launch {
+            runCatching { PrivateTrace.samples(app) }.onFailure { diagnose(app, DiagnosticEvent.GEO_TRACE_FAILED) }
+        }
     }
 }
 
@@ -93,6 +140,7 @@ class RegisterPlacesWorker(context: Context, params: WorkerParameters) : Corouti
             val enabled = settings.getBoolean("geofencing", false)
             val previous = settings.getStringSet("activeFenceIds", emptySet()).orEmpty()
             val places = if (enabled) workplaces(ledger(ctx).rows()).filter { it.enabled }.take(100) else emptyList()
+            if (enabled && places.isEmpty()) diagnose(ctx, DiagnosticEvent.GEO_NO_PLACES)
             if (previous.isEmpty() && places.isEmpty()) {
                 report(if (enabled) "Keine aktiven Arbeitsorte" else "Ausgeschaltet")
                 return@withLock Result.success()
@@ -105,12 +153,10 @@ class RegisterPlacesWorker(context: Context, params: WorkerParameters) : Corouti
                 report(if (enabled) "Keine aktiven Arbeitsorte" else "Ausgeschaltet")
                 return@withLock Result.success()
             }
-            if (!ctx.canLocate(true)) {
-                report("Genauer Standort im Hintergrund fehlt")
-                return@withLock Result.success()
-            }
-            if (!ctx.locationOn()) {
-                report("Gerätestandort deaktiviert")
+            ctx.locationBlocker(true)?.let { blocker ->
+                diagnose(ctx, blocker)
+                report(if (blocker == DiagnosticEvent.GEO_PROVIDER_OFF) "Gerätestandort deaktiviert"
+                    else "Genauer Standort im Hintergrund fehlt")
                 return@withLock Result.success()
             }
             val request = GeofencingRequest.Builder()
@@ -127,10 +173,12 @@ class RegisterPlacesWorker(context: Context, params: WorkerParameters) : Corouti
             client.addGeofences(request, pending).await()
             settings.edit().putStringSet("activeFenceIds", places.map { it.id }.toSet()).apply()
             report("${places.size} Arbeitsorte bei Google Play-Diensten registriert")
+            diagnose(ctx, DiagnosticEvent.GEO_REGISTERED)
             Result.success()
         } catch (e: CancellationException) {
             throw e
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            diagnoseFenceFailure(ctx, DiagnosticEvent.GEO_REGISTRATION_FAILED, (e as? ApiException)?.statusCode)
             report("Registrierung fehlgeschlagen. Berechtigungen und Google Play-Dienste prüfen.")
             if (runAttemptCount < 3) Result.retry() else Result.failure()
         }
@@ -142,7 +190,10 @@ private fun BroadcastReceiver.receiveAsync(ctx: Context, block: suspend () -> Un
     geoScope.launch {
         try {
             block()
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
+            diagnose(ctx, DiagnosticEvent.GEO_EVENT_FAILED)
             prefs(ctx).edit().putString("geoHealth", "Standortaktion fehlgeschlagen. Zeitachse prüfen.").apply()
         } finally {
             pending.finish()
@@ -154,8 +205,9 @@ class FenceReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val received = System.currentTimeMillis()
         if (intent.action != ACTION || !prefs(context).getBoolean("geofencing", false)) return
-        val report = GeofencingEvent.fromIntent(intent) ?: return
+        val report = GeofencingEvent.fromIntent(intent) ?: return diagnose(context, DiagnosticEvent.GEO_EVENT_IGNORED)
         if (report.hasError()) {
+            diagnoseFenceFailure(context, DiagnosticEvent.GEO_EVENT_FAILED, report.errorCode)
             prefs(context).edit().putString("geoHealth", "Standortdienst unterbrochen (${report.errorCode})")
                 .putLong("geoCheck", received).apply()
             registerPlaces(context)
@@ -164,7 +216,7 @@ class FenceReceiver : BroadcastReceiver() {
         val transition = when (report.geofenceTransition) {
             Geofence.GEOFENCE_TRANSITION_DWELL -> "ENTER"
             Geofence.GEOFENCE_TRANSITION_EXIT -> "EXIT"
-            else -> return
+            else -> return diagnose(context, DiagnosticEvent.GEO_EVENT_IGNORED)
         }
         val fix = report.triggeringLocation?.fix()
         val at = fix?.time?.takeIf { it in 1..received } ?: received
@@ -175,11 +227,18 @@ class FenceReceiver : BroadcastReceiver() {
                 val rows = log.rows()
                 val active = rows.active()
                 val places = workplaces(rows).filter { it.enabled && it.id in targets }
+                if (places.isEmpty()) diagnose(context, DiagnosticEvent.GEO_EVENT_IGNORED)
                 for (p in places) {
-                    if (!prefs(context).getBoolean("geofencing", false) || !context.canLocate(true)) break
+                    if (!prefs(context).getBoolean("geofencing", false)) break
+                    if (!context.canLocate(true)) {
+                        diagnose(context, if (context.canLocate(false)) DiagnosticEvent.GEO_BACKGROUND_MISSING
+                            else DiagnosticEvent.GEO_FINE_MISSING)
+                        break
+                    }
                     val last = active.lastOrNull { it.kind == "GEO" && it.source == "Geofence" && it.str("placeId") == p.id }
                     val recent = last?.at ?: 0L
                     if (!acceptFence(last?.str("event"), recent, transition, at)) {
+                        diagnose(context, if (at < recent) DiagnosticEvent.GEO_EVENT_LATE else DiagnosticEvent.GEO_EVENT_IGNORED)
                         if (at < recent) {
                             prefs(context).edit().putString("geoHealth", "Verspätete Messung verworfen. Zeitachse prüfen.")
                                 .putLong("geoCheck", received).apply()
@@ -196,6 +255,7 @@ class FenceReceiver : BroadcastReceiver() {
                         fix.accuracy?.takeIf { it.isFinite() }?.let { data.put("accuracy", it) }
                     }
                     val geo = log.put("GEO", at, data, source = "Geofence")
+                    diagnose(context, if (uncertain) DiagnosticEvent.GEO_EVENT_UNCERTAIN else DiagnosticEvent.GEO_EVENT_OK)
                     // Even an uncertain transition supersedes the last actionable notification.
                     clearFenceAlerts(context)
                     if (!uncertain) askToClock(context, geo, rows)
@@ -223,14 +283,21 @@ internal fun pendingFence(ctx: Context, rows: List<Entry>): Entry? {
 }
 
 private fun askToClock(ctx: Context, geo: Entry, rows: List<Entry>) {
-    if (Build.VERSION.SDK_INT >= 33 && ctx.checkSelfPermission(POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
     val start = geo.starting()
     val settings = prefs(ctx)
-    if (!settings.getBoolean(if (start) "locEnter" else "locExit", true) || !settings.getBoolean("geofencing", false)) return
-    if (start != (status(rows) == "OFF")) return
-    val manager = ctx.getSystemService(NotificationManager::class.java) ?: return
-    if (!manager.areNotificationsEnabled()) return
+    if (!settings.getBoolean(if (start) "locEnter" else "locExit", true) ||
+        !settings.getBoolean("geofencing", false) || start != (status(rows) == "OFF")) {
+        return diagnose(ctx, DiagnosticEvent.GEO_NOTICE_SKIPPED)
+    }
+    val manager = ctx.getSystemService(NotificationManager::class.java)
+    if ((Build.VERSION.SDK_INT >= 33 && ctx.checkSelfPermission(POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) ||
+        manager == null || !manager.areNotificationsEnabled()) {
+        return diagnose(ctx, DiagnosticEvent.GEO_NOTIFY_BLOCKED)
+    }
     manager.createNotificationChannel(NotificationChannel(CHANNEL, "Ankunft und Abfahrt", NotificationManager.IMPORTANCE_DEFAULT))
+    if (manager.getNotificationChannel(CHANNEL)?.importance == NotificationManager.IMPORTANCE_NONE) {
+        return diagnose(ctx, DiagnosticEvent.GEO_NOTIFY_BLOCKED)
+    }
     val open = PendingIntent.getActivity(ctx, 451,
         Intent(ctx, MainActivity::class.java).putExtra("page", "Standorte").putExtra("at", geo.at)
             .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
@@ -256,6 +323,7 @@ private fun askToClock(ctx: Context, geo: Entry, rows: List<Entry>) {
         builder.addAction(Notification.Action.Builder(null, "Weitere Optionen", open).build())
     }
     manager.notify(NOTICE, builder.build())
+    diagnose(ctx, DiagnosticEvent.GEO_NOTICE_POSTED)
 }
 
 internal fun dismissFence(ctx: Context, id: String, later: Boolean = false) {
@@ -357,9 +425,18 @@ class TrackWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
             PrivateTrace.samples(ctx)
             return@withContext Result.success()
         }
-        val point = runCatching { currentFix(ctx, true) }.getOrNull()
-        val recorded = runCatching { PrivateTrace.samples(ctx, point) }.isSuccess && point != null
-        prefs(ctx).edit().putBoolean("trackGap", !recorded).putLong("trackAttempt", System.currentTimeMillis()).apply()
+        val point = currentFix(ctx, true)
+        val snapshot = runCatching { PrivateTrace.samples(ctx, point) }
+        val recorded = point != null && snapshot.getOrNull()?.contains(point) == true
+        when {
+            snapshot.isFailure -> diagnose(ctx, DiagnosticEvent.GEO_TRACE_FAILED)
+            recorded -> diagnose(ctx, DiagnosticEvent.GEO_TRACE_OK)
+            point != null -> diagnose(ctx, DiagnosticEvent.GEO_TRACE_SKIPPED)
+            // currentFix already recorded the reason if no sample was available.
+        }
+        if (prefs(ctx).getBoolean("privateTrack", false)) {
+            prefs(ctx).edit().putBoolean("trackGap", !recorded).putLong("trackAttempt", System.currentTimeMillis()).apply()
+        }
         Result.success()
     }
 }

@@ -9,6 +9,12 @@ Lege unter **Optionen → Wochenstunden** zuerst Arbeitswoche, Feiertagsregion u
 3. **Feierabend** schließt den Abschnitt auch bei laufender Pause. Bei einer geteilten Schicht kannst du danach am selben Tag wieder anfangen. Für eine Nachtschicht brauchst du um Mitternacht keine zusätzliche Buchung.
 4. Über **Kalender → Zeitachse & Korrekturen** kannst du den ausgewählten Tag prüfen. Falsch erfasste Buchungen lassen sich berichtigen. Die früheren Fassungen bleiben im Journal.
 
+### Arbeitsbeginn vergessen oder falsch erfasst
+
+- **Noch nicht eingestempelt** – Unter **Heute → Arbeitsbeginn nachtragen** das Datum und die tatsächliche Uhrzeit wählen und **Beginn speichern** antippen. Die Uhr läuft ab diesem Zeitpunkt. Für Nachtschichten lässt sich der Vortag wählen.
+- **Schon eingestempelt** – Unter **Heute → Arbeitsbeginn ändern** den Beginn des laufenden Abschnitts korrigieren. Ein Änderungsgrund ist optional. Frühere Abschnitte und erfasste Pausen bleiben erhalten. Die neue Zeit darf weder in der Zukunft noch vor dem letzten Feierabend oder ab der ersten Pause liegen.
+- **Schon ausgestempelt** – In der **Zeitachse** den passenden Tag und beim Arbeitsbeginn **Korrigieren** wählen. Einen ganz fehlenden abgeschlossenen Abschnitt über **Zeit nachtragen → Arbeitsabschnitt** mit Beginn und Ende erfassen.
+
 Für den angezeigten Kontostand zählt schon das ganze Tagessoll. Daher kann die Anzeige morgens negativ sein. Ein voller angerechneter Feiertag erfüllt das Soll, ohne die geleistete Arbeit zu erhöhen. Der Wochen- und Monatsfortschritt berücksichtigt auch Gutschriften. Ein historischer Anfangssaldo gehört unter **Optionen → Zeitkonto & Überträge** als Übertrag zum Kontobeginn. Freizeitausgleich ohne Zeitgutschrift im Kalender verringert den Saldo um das jeweilige Soll.
 
 ## Vom Startbildschirm aus buchen

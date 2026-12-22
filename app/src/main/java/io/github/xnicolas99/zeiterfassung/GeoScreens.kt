@@ -159,7 +159,7 @@ private fun PlaceEditor(place: Workplace?, places: List<Workplace>, close: () ->
         busy = true
         info = "Standort wird ermittelt …"
         scope.launch {
-            val p = runCatching { currentFix(ctx, false) }.getOrNull()
+            val p = currentFix(ctx, false)
             if (p != null) {
                 setPoint(p.lat, p.lon)
                 info = p.accuracy?.let { "Genauigkeit ± ${it.roundToInt()} m" } ?: "Genauigkeit unbekannt"
@@ -168,7 +168,10 @@ private fun PlaceEditor(place: Workplace?, places: List<Workplace>, close: () ->
         }
     }
     val request = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        if (ctx.canLocate(false)) locate() else info = "Für diese Funktion ist der genaue Standort erforderlich."
+        if (ctx.canLocate(false)) locate() else {
+            diagnose(ctx, DiagnosticEvent.GEO_FINE_MISSING)
+            info = "Für diese Funktion ist der genaue Standort erforderlich."
+        }
     }
     Panel(if (place == null) "Neuer Arbeitsort" else "Arbeitsort bearbeiten") {
         Field("Bezeichnung", name) { name = it }
@@ -195,7 +198,10 @@ private fun PlaceEditor(place: Workplace?, places: List<Workplace>, close: () ->
                     if (found != null && found.hasLatitude() && found.hasLongitude()) {
                         setPoint(found.latitude, found.longitude)
                         info = found.getAddressLine(0) ?: "Treffer bitte prüfen."
-                    } else info = "Kein Treffer oder Geocoder nicht verfügbar."
+                    } else {
+                        diagnose(ctx, DiagnosticEvent.GEO_ADDRESS_FAILED)
+                        info = "Kein Treffer oder Geocoder nicht verfügbar."
+                    }
                     busy = false
                 }
             }
@@ -228,7 +234,14 @@ private fun LocationSettings() {
     val ctx = LocalContext.current
     val settings = prefs(ctx)
     val ready = ctx.canLocate(true)
-    val request = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+    val request = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
+        when {
+            grants[ACCESS_FINE_LOCATION] == false -> diagnose(ctx, DiagnosticEvent.GEO_FINE_MISSING)
+            Build.VERSION.SDK_INT >= 29 && grants[ACCESS_BACKGROUND_LOCATION] == false ->
+                diagnose(ctx, DiagnosticEvent.GEO_BACKGROUND_MISSING)
+            Build.VERSION.SDK_INT >= 33 && grants[POST_NOTIFICATIONS] == false ->
+                diagnose(ctx, DiagnosticEvent.GEO_NOTIFY_BLOCKED)
+        }
         registerPlaces(ctx)
     }
     fun change(key: String, value: Boolean) {
@@ -299,7 +312,10 @@ private fun PrivateTracking(revision: Int) {
         editor.apply()
         registerPlaces(ctx)
         scope.launch(Dispatchers.IO) {
-            runCatching { PrivateTrace.samples(ctx) }.onFailure { ctx.tell("Aufbewahrungsfrist konnte nicht angewendet werden.") }
+            runCatching { PrivateTrace.samples(ctx) }.onFailure {
+                diagnose(ctx, DiagnosticEvent.GEO_TRACE_FAILED)
+                ctx.tell("Aufbewahrungsfrist konnte nicht angewendet werden.")
+            }
         }
     }
     Panel("Erweiterte Aufzeichnung") {

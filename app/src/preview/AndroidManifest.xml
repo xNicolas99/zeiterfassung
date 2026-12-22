@@ -1,0 +1,6 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <application android:label="WorkLog RC2" tools:replace="android:label">
+        <receiver android:name=".WorkLogWidget" android:label="WorkLog RC2" tools:replace="android:label" />
+    </application>
+</manifest>

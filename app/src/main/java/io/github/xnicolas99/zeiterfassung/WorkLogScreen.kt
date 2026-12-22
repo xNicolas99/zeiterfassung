@@ -132,6 +132,7 @@ fun WorkLogScreen(rows: List<Entry>, request: Intent?) {
                                 "Hinweise" -> LimitsPage(rows)
                                 "Profil" -> ProfilePage(rows,go)
                                 "Diagnose" -> Diagnostics(rows,go)
+                                "Diagnoseprotokoll" -> DiagnosticPage(go)
                                 "Urlaub" -> VacationPage(rows,date,go)
                                 "Standorte" -> LocationPage(rows)
                                 "Tätigkeiten" -> TasksPage(rows,date)
@@ -181,7 +182,10 @@ private fun Today(rows: List<Entry>, go: (String) -> Unit) {
         }
     }
     val profile = rows.active().lastOrNull { it.kind == "PROFILE" }
-    val start = if (state == "OFF") profile else clock.lastOrNull { it.kind == "START" }
+    val openStart = if (state == "OFF") null else clock.lastOrNull { it.kind == "START" }
+    val start = openStart ?: profile
+    val shownStart = openStart?.at ?: daily.start
+    var editingStart by rememberSaveable { mutableStateOf(false) }
     val place = start?.str("place").orEmpty().ifBlank { start?.str("mode").orEmpty().ifBlank { "Arbeitsort wählen" } }
     fun punch(kind: String) {
         val at = System.currentTimeMillis()
@@ -225,7 +229,7 @@ private fun Today(rows: List<Entry>, go: (String) -> Unit) {
             }
         }
         Row(Modifier.fillMaxWidth().padding(bottom = 16.dp),horizontalArrangement = Arrangement.SpaceEvenly) {
-            listOf("Beginn" to (daily.start?.let { stamp(it).substring(11,16) } ?: "–:–"),
+            listOf("Beginn" to (shownStart?.let { stamp(it).substring(11,16) } ?: "–:–"),
                 "Pause" to duration(daily.pause),"Zeitkonto" to (previous?.let { signed(it + daily.delta) } ?: "…"))
                 .forEach { (key,value) ->
                     Column(Modifier.weight(1f),horizontalAlignment = Alignment.CenterHorizontally) {
@@ -250,7 +254,17 @@ private fun Today(rows: List<Entry>, go: (String) -> Unit) {
                 Text("Feierabend")
             }
         }
+        TextButton(
+            onClick = { editingStart = true },
+            enabled = !writer.saving,
+            colors = ButtonDefaults.textButtonColors(contentColor = pale)
+        ) {
+            Icon(Icons.Rounded.MoreTime, null, Modifier.size(20.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(if (state == "OFF") "Arbeitsbeginn nachtragen" else "Arbeitsbeginn ändern")
+        }
     }
+    if (editingStart) WorkStartDialog(openStart, writer) { editingStart = false }
     Panel("Fortschritt") {
         fun updated(period: List<Day>) = period.map { if (it.date == today) daily else it }
         Meter("Woche", updated(totals.filter { it.date in monday..monday.plusDays(6) }))

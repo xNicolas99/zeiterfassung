@@ -2,18 +2,35 @@
 
 ## Installation und Aktualisierung
 
-Die produktive Paket-ID ist dauerhaft `io.github.xnicolas99.zeiterfassung`. Eine Test-APK mit der Endung `.debug` installiert sich daneben und hat einen eigenen Datenbestand. Sie kann den öffentlichen Versionsstand abrufen. Android akzeptiert sie nicht als Update der produktiven App. Für den Umzug von der Testversion zuerst eine verschlüsselte Sicherung exportieren und in der leeren produktiven App wiederherstellen.
+Die produktive Paket-ID ist dauerhaft `io.github.xnicolas99.zeiterfassung`. Eine Test-APK (RC1 mit `.debug`, RC2 mit `.preview`) installiert sich daneben und hat einen eigenen Datenbestand. Sie kann den öffentlichen Versionsstand abrufen. Android akzeptiert sie nicht als Update der produktiven App. Für den Umzug von der Testversion zuerst eine verschlüsselte Sicherung exportieren und in der leeren produktiven App wiederherstellen.
 
-Unter **Einstellungen → Updates** stehen der installierte Stand, die manuelle Prüfung und bei einer neueren Version die Versionshinweise. Die tägliche Prüfung ist anfangs an, der automatische Download aus und die WLAN-Beschränkung an. WorkManager führt die erste planmäßige Prüfung frühestens nach einem Tag und bei bestehender Verbindung aus. Energiesparen, ein erzwungener App-Stopp und HyperOS können Hintergrundaktionen verschieben. Die Benachrichtigung lässt sich unter **Erinnerungen** separat ausschalten.
+Unter **Optionen → Updates** stehen der installierte Stand, die manuelle Prüfung und bei einer neueren Version die Versionshinweise. Die tägliche Prüfung ist anfangs an, der automatische Download aus und die WLAN-Beschränkung an. WorkManager führt die erste planmäßige Prüfung frühestens nach einem Tag und bei bestehender Verbindung aus. Energiesparen, ein erzwungener App-Stopp und HyperOS können Hintergrundaktionen verschieben. Die Benachrichtigung lässt sich unter **Erinnerungen** separat ausschalten.
 
 1. Unter **Sicherung** ein sicheres Passwort speichern und eine externe Sicherung erstellen. Passwort getrennt aufbewahren. Vor jeder Installation legt WorkLog zusätzlich eine geprüfte verschlüsselte lokale Version an. Bei fehlendem Passwort, unzureichendem Speicher oder fehlgeschlagener Sicherung erfolgt keine Installation.
 2. Unter **Updates** prüfen und gegebenenfalls herunterladen. Ein abgebrochener Download kann wiederholt werden. Der Abbruch unterdrückt weitere automatische Versuche für dieselbe Prüfsumme.
 3. **Installation vorbereiten** antippen. Falls Android danach fragt, die Installation aus dieser Quelle erlauben. Zurück in WorkLog erneut auf die Schaltfläche tippen und den Systemdialog bestätigen. Die Freigabe lässt sich danach wieder entziehen. Eine abgebrochene Installation ist kein Grund für eine Deinstallation.
 4. App öffnen, Versionsnummer, letzte Buchungen, Saldo und Geofences kontrollieren. Die App verwendet ausschließlich nichtdestruktive Datenbankmigrationen.
 
+## Eine Schicht während eines Updates
+
+Die automatische Update-Pause gilt für ein **in WorkLog gestartetes Update der produktiven App**. Bei Download, Prüfung und Sicherung läuft die Arbeitszeit weiter. Direkt vor dem Android-Dialog merkt sich WorkLog bei laufender Arbeit den Zeitpunkt und den letzten Buchungsstand im privaten Gerätespeicher. Android meldet den genauen Zeitpunkt des Bestätigungstipps nicht zuverlässig. Die Dialogzeit kann daher zur Pause zählen.
+
+Nach dem Paketwechsel prüft die App beim Start, beim Systemereignis und bei einer Erfolgsmeldung die Zielversion und den von Android gemeldeten Installationszeitpunkt. Sie trägt die Pause und die Fortsetzung gemeinsam im Journal nach. Eine Verzögerung bis zum nächsten Öffnen zählt dadurch nicht zur Pause. Eine bereits laufende Pause bleibt offen. Ein Abbruch oder eine fehlgeschlagene Installation erzeugt keine Pausenbuchung.
+
+Beispiel für die **Zeitachse** bei einer laufenden Schicht von 08:00 bis 09:00 Uhr
+
+| Zeitpunkt | Ereignis |
+| --- | --- |
+| 08:50:01 | Update-Pause beginnt |
+| 08:50:06 | Update-Pause endet |
+
+Das ergibt fünf Sekunden Pause, 59 Minuten und 55 Sekunden Nettoarbeit und weiterhin einen einzigen Arbeitsabschnitt. Die Übersicht zeigt Stunden und Minuten. Die Zeitachse enthält auch die Sekunden.
+
+Bei unklarem Zeitablauf, zum Beispiel einem Zeitwechsel, einem Neustart, über 15 Minuten im Installationsdialog oder einer widersprüchlichen manuellen Buchung, nimmt WorkLog keinen geschätzten Abzug vor. Unter **Optionen → Updates** erscheint ein Hinweis. Über die Zeitachse kannst du die Buchungen prüfen und bei Bedarf korrigieren. Bei einer außerhalb der App angestoßenen APK-Installation fehlt der verlässliche Beginn für diese Funktion. Auch der einmalige Wechsel zwischen getrennten Testpaketen erfolgt per Sicherung.
+
 ## Vorabversionen
 
-Ein bewusst gesetzter Tag wie `v1.0.0-rc.1` auf einem Commit aus `main` startet den [Test-Workflow](../.github/workflows/preview.yml). Alternativ lässt sich dieser manuell auf einem bestehenden RC-Tag starten. Der Tag muss zur Version der Variante `preview` passen. Der Workflow führt die JVM-Tests und Lint aus, baut eine universelle APK und prüft Signatur, Ausrichtung, Paket-ID, Versionsname, Startaktivität und die vier unterstützten CPU-Architekturen. Nur ein zweiter Job ohne Quellcode-Checkout schreibt den Entwurf auf GitHub. Der Entwurf enthält die Test-APK und die SHA-256-Datei. Der Workflow hat keinen Zugriff auf die produktive Signierumgebung.
+Ein bewusst gesetzter Tag wie `v1.0.0-rc.2` auf einem Commit aus `main` startet den [Test-Workflow](../.github/workflows/preview.yml). Alternativ lässt sich dieser manuell auf einem bestehenden RC-Tag starten. Der Tag muss zur Version der Variante `preview` passen. Der Workflow führt die JVM-Tests und Lint aus, baut eine universelle APK und prüft Signatur, Ausrichtung, Paket-ID, Versionsname, Startaktivität und die vier unterstützten CPU-Architekturen. Nur ein zweiter Job ohne Quellcode-Checkout schreibt den Entwurf auf GitHub. Der Entwurf enthält die Test-APK und die SHA-256-Datei. Der Workflow hat keinen Zugriff auf die produktive Signierumgebung.
 
 Vor der manuellen Veröffentlichung beide Dateien aus dem Entwurf laden, den SHA-256-Wert vergleichen und die APK nochmals mit `bash scripts/check-preview.sh DATEI TAG` prüfen. Als Vorabversion veröffentlichen. Der stabile Update-Kanal ignoriert Vorabversionen.
 

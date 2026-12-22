@@ -40,8 +40,10 @@ fun UpdatePage() {
     Panel("App-Version") {
         Text("Installiert · ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
         if (context.packageName != APP_ID) {
-            Text("Testversion mit eigener Paket-ID. Produktive Updates lassen sich nur über die signierte Ausgabe installieren.")
+            Text("Diese Testversion meldet nur stabile Ausgaben mit höherem Versionscode. Die offizielle App lässt sich hier nicht direkt installieren.")
+            Text("Exportiere unter „Sicherung & Wiederherstellung“ eine verschlüsselte Sicherung. Installiere die offizielle App separat und stelle die Daten dort wieder her. Prüfe die Daten, bevor du die Testversion entfernst.")
         }
+        p.getString(UPDATE_PAUSE_NOTICE, null)?.let { Text(it) }
         Text(lastCheck ?: "Bei der Prüfung wird eine Verbindung zu GitHub hergestellt.")
         if (checking) {
             LinearProgressIndicator()
@@ -62,6 +64,7 @@ fun UpdatePage() {
                         p.edit().putString(SUPPRESSED, target.sha256)
                             .putString(DOWNLOAD_NOTICE, "Download abgebrochen.").apply()
                         WorkManager.getInstance(context).cancelUniqueWork(DOWNLOAD)
+                        diagnose(context, DiagnosticEvent.UPDATE_CANCELLED)
                     }
                 } else if (installing) {
                     Text("Prüfe APK und erstelle eine verschlüsselte Sicherung …")
@@ -75,7 +78,10 @@ fun UpdatePage() {
                                 runCatching {
                                     context.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                                         Uri.parse("package:${context.packageName}")))
-                                }.onFailure { context.tell("Öffne in Android die Freigabe für unbekannte Apps.") }
+                                }.onFailure {
+                                    diagnose(context, DiagnosticEvent.UPDATE_INSTALL_FAILED)
+                                    context.tell("Öffne in Android die Freigabe für unbekannte Apps.")
+                                }
                             } else {
                                 installing = true
                                 scope.launch {
@@ -85,6 +91,7 @@ fun UpdatePage() {
                                         throw e
                                     } catch (_: Exception) {
                                         p.edit().putString(DOWNLOAD_NOTICE, "Prüfung oder Installation fehlgeschlagen. Bitte erneut herunterladen.").apply()
+                                        diagnose(context, DiagnosticEvent.UPDATE_INSTALL_FAILED)
                                     } finally {
                                         installing = false
                                     }
@@ -118,6 +125,8 @@ fun UpdatePage() {
                 wifi = it
                 p.edit().putBoolean(WIFI, it).apply()
             }
+            Text("Bei laufender Arbeit zählt die Zeit vom Android-Dialog bis zum erfolgreichen Paketwechsel als Update-Pause. Die Arbeit läuft danach von selbst weiter. Bei Abbruch bleibt die Buchung unverändert.")
+            Text("Auch bei automatischem Download bestätigst du jede Installation selbst im Android-Dialog.")
         }
         Text("Die Prüfung sendet keine Arbeitsdaten. Den Hinweis auf neue Versionen kannst du unter Erinnerungen ausschalten.")
     }
