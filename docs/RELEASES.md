@@ -66,9 +66,13 @@ Der Updater folgt für Release-Dateien nur HTTPS-Weiterleitungen auf ausgewählt
 
 ## Einmalige Freigabe der Release-Pipeline
 
-**Offene Voraussetzung** ist ein langfristig aufbewahrter produktiver Signaturschlüssel. Die regulären Tests erzeugen keinen solchen Schlüssel. Die [Release-Pipeline](../.github/workflows/release.yml) bleibt ohne die Repository-Variable `WORKLOG_RELEASE_ENABLED=true` inaktiv. Eine Release-Freigabe erfolgt gesondert durch den Eigentümer.
+[WorkLog v1.0.0](https://github.com/xNicolas99/zeiterfassung/releases/tag/v1.0.0) verwendet den dauerhaften Signaturschlüssel. Der SHA-256-Fingerabdruck des **Zertifikats** lautet `10b3573fc8693d447990ad21c5febf3d5ae41128f50b822c1b22f63bc60e6c58`. Für alle Folgeversionen diesen Schlüssel beibehalten. Die Versionsnummer muss über 1.0.0 liegen und der Versionscode größer als 4 sein.
 
-1. Vor dem ersten produktiven Build prüfen, ob bereits ein Schlüssel verwendet wurde. Falls ja, genau diesen weiterverwenden. Bei einem neuen Produkt auf einem vertrauenswürdigen Offline-Rechner außerhalb des Repositorys einen privaten Keystore erzeugen. Das folgende Beispiel lässt Passwörter interaktiv abfragen.
+Die erste stabile APK wurde außerhalb von GitHub signiert. Der [temporäre Veröffentlichungsjob](https://github.com/xNicolas99/zeiterfassung/actions/runs/51037301502) erhielt nur die öffentlichen Dateiunterschiede zum bytegleichen unsignierten Build. Vor der Freigabe wurden die rekonstruierten Dateien aus dem Entwurf gegen die lokalen Originale geprüft. Der private Schlüssel blieb außerhalb von GitHub.
+
+**Noch einzurichten** ist die geschützte Signierumgebung für kommende Veröffentlichungen. Die [Release-Pipeline](../.github/workflows/release.yml) bleibt ohne die Repository-Variable `WORKLOG_RELEASE_ENABLED=true` inaktiv. Eine Release-Freigabe erfolgt gesondert durch den Eigentümer.
+
+1. Für WorkLog den bestehenden Keystore prüfen. Nur bei einem eigenständigen neuen Produkt auf einem vertrauenswürdigen Offline-Rechner außerhalb des Repositorys einen privaten Keystore erzeugen. Das folgende Beispiel lässt Passwörter interaktiv abfragen.
    ```bash
    umask 077
    keytool -genkeypair -storetype PKCS12 -keystore WorkLog.p12 \
@@ -96,6 +100,6 @@ Der manuelle [Android-Check](../.github/workflows/android-check.yml) ist vom Rel
 
 - `UpdatePolicyTest` prüft u. a. fehlende und doppelte Assets, fremde URLs, unvollständige Downloads, abweichende Bytes, Abbruch, abweichende Paket- und Signaturidentitäten sowie ungültige Versionsdaten.
 - `UpdateIntegrationTest` prüft auf Android die Ablehnung der eigenen APK als vorgetäuschtes Upgrade und den Aufbau des Widgets.
-- Vor der ersten produktiven Freigabe mit einem getrennten Testkanal prüfen, ob ein echtes signiertes Folgepaket über den Systemdialog installierbar ist, ob verweigerte Berechtigungen und Abbruch die Ausgangsversion erhalten und ob Daten, Sicherungen und Geofences nach dem Upgrade verfügbar sind. Der Produktivkanal darf keine Testschlüssel akzeptieren.
+- Vor dem ersten Folgeupdate mit einem getrennten Testkanal prüfen, ob ein echtes signiertes Folgepaket über den Systemdialog installierbar ist, ob verweigerte Berechtigungen und Abbruch die Ausgangsversion erhalten und ob Daten, Sicherungen und Geofences nach dem Upgrade verfügbar sind. Der Produktivkanal darf keine Testschlüssel akzeptieren.
 
 Weitere Informationen bieten die [GitHub Releases API](https://docs.github.com/en/rest/releases/releases#get-the-latest-release), die [Android-Signaturanleitung](https://developer.android.com/build/publish/app-signing) und [PackageInstaller](https://developer.android.com/reference/android/content/pm/PackageInstaller).

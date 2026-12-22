@@ -8,6 +8,11 @@ on:
         required: false
         type: boolean
         default: false
+      ui_tests:
+        description: Test the Android UI on a disposable emulator and save screenshots
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -19,7 +24,9 @@ concurrency:
 jobs:
   check:
     runs-on: ${{ github.repository == 'xNicolas99/zeiterfassung' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && fromJSON('["self-hosted","Linux","X64","zeiterfassung"]') || 'ubuntu-latest' }}
-    timeout-minutes: 30
+    timeout-minutes: ${{ inputs.ui_tests && 50 || 30 }}
+    outputs:
+      local_emulator: ${{ steps.device.outputs.local_emulator }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -54,4 +61,95 @@ jobs:
           name: WorkLog-debug
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
+          retention-days: 7
+      - name: Build Android tests and check emulator availability
+        id: device
+        if: inputs.ui_tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          source scripts/android-env.sh
+          bash ./gradlew --no-daemon :app:assembleDebugAndroidTest
+          if [[ "$RUNNER_ENVIRONMENT" == self-hosted ]] && bash scripts/android-ui.sh --check; then
+            echo 'local_emulator=true' >> "$GITHUB_OUTPUT"
+            echo 'Emulator on the trusted Linux runner.' >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo 'local_emulator=false' >> "$GITHUB_OUTPUT"
+            echo 'Using a GitHub-hosted emulator for the Android tests.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Run WorkLog on the prepared local Android 15 emulator
+        if: steps.device.outputs.local_emulator == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/ui-apks"
+          cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk "$RUNNER_TEMP/ui-apks/"
+          bash scripts/android-ui.sh "$RUNNER_TEMP/ui-apks" "$RUNNER_TEMP/ui-result"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && steps.device.outputs.local_emulator == 'true'
+        with:
+          name: WorkLog-UI
+          path: |
+            ${{ runner.temp }}/ui-result/tests.txt
+            ${{ runner.temp }}/ui-result/*.png
+          if-no-files-found: warn
+          retention-days: 7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.device.outputs.local_emulator == 'false'
+        with:
+          name: WorkLog-androidTest
+          path: app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          if-no-files-found: error
+          retention-days: 1
+
+  android-ui:
+    if: inputs.ui_tests && needs.check.outputs.local_emulator == 'false'
+    needs: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: WorkLog-debug
+          path: ${{ runner.temp }}/ui-apks
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: WorkLog-androidTest
+          path: ${{ runner.temp }}/ui-apks
+      - name: Prepare disposable GitHub runner
+        if: runner.environment == 'github-hosted'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -c /dev/kvm
+          if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then
+            sudo chgrp "$(id -gn)" /dev/kvm
+            sudo chmod g+rw /dev/kvm
+          fi
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
+          if [[ ! -x "$sdk/sdkmanager" || ! -x "$sdk/avdmanager" ]]; then
+            bash scripts/setup-android.sh --accept-licenses
+            source scripts/android-env.sh
+            sdk="$(dirname "$WORKLOG_SDKMANAGER")"
+          fi
+          echo "$sdk" >> "$GITHUB_PATH"
+          "$sdk/sdkmanager" --sdk_root="$ANDROID_HOME" 'platform-tools' 'emulator' 'system-images;android-35;google_apis;x86_64'
+      - name: Run WorkLog on Android 15
+        shell: bash
+        run: bash scripts/android-ui.sh "$RUNNER_TEMP/ui-apks" "$RUNNER_TEMP/ui-result"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: WorkLog-UI
+          path: |
+            ${{ runner.temp }}/ui-result/tests.txt
+            ${{ runner.temp }}/ui-result/*.png
+          if-no-files-found: warn
           retention-days: 7

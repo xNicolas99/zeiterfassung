@@ -40,3 +40,26 @@ Hinweis: Die Cloud-Umgebung ist eine separate ChatGPT-Konfiguration; diese Repos
 Der SDK Manager 15859902 führt die Basisplattform als `platforms;android-37.0`. Der frühere Bezeichner `platforms;android-37` ist im verfügbaren Paketkatalog nicht vorhanden. Installation und Prüfung verwenden deshalb den vollständigen Paketnamen. Die API-Stufe für compileSdk und targetSdk bleibt 37. Ein symbolischer Link auf android.jar allein ist keine vollständig installierte Plattform.
 
 In der vorbereiteten Cloud-Umgebung aus dem Repository-Stamm vor den Prüfungen `source /workspace/.worklog-android/activate.sh` laden, falls diese Aktivierungsdatei vorhanden ist. Sie verwendet die bereits installierte Toolchain und lädt `scripts/android-env.sh`. Ein erneutes Akzeptieren der Lizenzen ist dort nicht nötig.
+
+## Android-Oberflächentests
+
+Der [manuelle Android-Check](../.github/workflows/android-check.yml) baut mit der Option `ui_tests` zusätzlich eine Instrumentierungs-APK. Über die GitHub CLI lässt sich der Lauf mit `gh workflow run android-check.yml --ref main -f ui_tests=true` starten. Ohne diese Option bleibt der Emulator aus.
+
+Nur der manuelle Lauf auf `main` im Original-Repository benutzt den eigenen Linux-Runner. Er baut und prüft die App. Falls dort KVM, das Android-15-Systemabbild und der Emulator einsatzbereit sind, führt derselbe Runner die Tests aus. Fehlt eine Voraussetzung, übernimmt eine frische Ubuntu-VM von GitHub die beiden Test-APKs. Bei anderen Branches laufen beide Schritte auf GitHub. Kein Testjob erhält produktive Signaturdaten. Ein Fehler während des Starts oder eines Tests bleibt sichtbar und lässt den Lauf fehlschlagen.
+
+### Optionaler Betrieb auf dem eigenen Linux-Runner
+
+- Auf einem dedizierten x86_64-Testrechner muss Hardwarevirtualisierung verfügbar sein. Bei einer VM muss der Host verschachtelte Virtualisierung unterstützen. Der Runner-Dienst braucht Lese- und Schreibzugriff auf `/dev/kvm`. Den Zugriff für den Dienst gezielt erteilen, das Gerät nicht allgemein freigeben. Die Pipeline ändert die Rechte des selbst betriebenen Runners nicht.
+- Im Benutzerkonto des Runners nach Einrichtung des Projekt-SDKs und Annahme der Android-Lizenzen die Komponenten installieren und prüfen.
+
+```bash
+source scripts/android-env.sh
+"$WORKLOG_SDKMANAGER" --sdk_root="$ANDROID_HOME" 'emulator' 'system-images;android-35;google_apis;x86_64'
+bash scripts/android-ui.sh --check
+```
+
+Der Test erstellt ein eigenes Android Virtual Device ohne gespeicherten Zustand. Er überprüft den Namen, die Emulator-Kennung und die API-Stufe, bevor er APKs installiert. Port 5580 muss frei sein. Das Skript beendet den gestarteten Prozess und entfernt die temporären Daten. Es greift auf kein angeschlossenes Telefon zu.
+
+### Ergebnisse
+
+Im jeweiligen GitHub-Lauf steht **WorkLog-UI** sieben Tage zum Download bereit. `tests.txt` protokolliert die Android-Tests, darunter Wochenstunden, Buchungen mit Pausen, Diagnose, Wiederherstellung und Updates. Übersprungene Tests und fehlende Bildschirmfotos lassen den Lauf scheitern. Die Fotos zeigen die Update-Seite mit und ohne eine synthetische Folgeversion. Sie belegen die Darstellung in der Test-App. Der echte öffentliche GitHub-Abruf, die Installation der stabilen APK und das Verhalten auf HyperOS erfordern eigene Prüfungen. Die Artefakte des öffentlichen Repositorys dürfen ausschließlich synthetische Testdaten enthalten.
