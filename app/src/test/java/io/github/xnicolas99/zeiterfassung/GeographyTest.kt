@@ -46,7 +46,14 @@ class GeographyTest {
             {"type":"Feature","properties":{"coordTimes":["2025-03-30T00:30:00Z","2025-03-30T00:40:00Z"]},
             "geometry":{"type":"LineString","coordinates":[[-0.0001,0.0001],[-0.0001,0.0001]]}},
             {"type":"Feature","properties":{"time":"2025-03-30T00:30:00Z","endTime":"2025-03-30T00:40:00Z"},
-            "geometry":{"type":"Point","coordinates":[[-0.0001,0.0001]]}}]}"""))
+            "geometry":{"type":"Point","coordinates":[-0.0001,0.0001]}}]}"""))
+    }
+
+    @Test fun malformedGeoJsonPointIsFlaggedInsteadOfCreatingAVisit() {
+        val result = read("""{"type":"Feature","properties":{"time":"2025-03-30T00:30:00Z",
+            "endTime":"2025-03-30T00:40:00Z"},"geometry":{"type":"Point","coordinates":[[0,0]]}}""")
+        assertTrue(result.visits.isEmpty())
+        assertEquals(1, result.invalid)
     }
 
     @Test fun gpxTrackUsesTimestampedPoints() {
