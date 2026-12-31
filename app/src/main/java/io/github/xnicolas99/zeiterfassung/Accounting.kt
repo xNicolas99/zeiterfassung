@@ -134,6 +134,7 @@ fun holiday(date: LocalDate, state: String): String {
         offset == 1L -> "Ostermontag"
         md == 501 -> "Tag der Arbeit"
         md == 508 && state == "BE" && y in setOf(2020,2025) -> "Tag der Befreiung"
+        md == 617 && state == "BE" && y == 2028 -> "Jahrestag des 17. Juni 1953"
         offset == 39L -> "Christi Himmelfahrt"
         offset == 49L && state == "BB" -> "Pfingstsonntag"
         offset == 50L -> "Pfingstmontag"

@@ -264,6 +264,7 @@ fun AccountPage(rows: List<Entry>, date: LocalDate) {
     var amount by rememberSaveable { mutableStateOf("") }
     var negative by rememberSaveable { mutableStateOf(false) }
     var reason by rememberSaveable { mutableStateOf("") }
+    var cancel by remember { mutableStateOf<Entry?>(null) }
     Panel("Fortlaufendes Zeitkonto") {
         DateField("Kontobeginn",start) { startDraft = it }
         Hint("Ohne Festlegung gilt die erste Buchung. Ab Beginn zählen auch Tage ohne erfasste Arbeit. Frühere Einträge bleiben im Journal.")
@@ -294,10 +295,17 @@ fun AccountPage(rows: List<Entry>, date: LocalDate) {
         rows.active().filter { it.kind == "ADJUST" }.sortedByDescending { it.at }.forEach { e ->
             PairLine("${e.date().format(germanDate)} · ${e.str("type")}",signed(e.num("seconds")))
             Hint(e.reason)
-            TextButton({ writer.save { put(e.kind,e.at,JSONObject(e.payload),e.id,"Storno","Kontobuchung aufgehoben",true) } }) {
-                Text("Stornieren")
-            }
+            TextButton({ cancel = e }) { Text("Stornieren") }
         }
+    }
+    cancel?.let { e ->
+        AlertDialog(onDismissRequest = { cancel = null },title = { Text("Storno bestätigen") },
+            text = { Text("${e.str("type")} vom ${e.date().format(germanDate)} über ${signed(e.num("seconds"))} h zurücknehmen? " +
+                "Der bisherige Stand bleibt im Journal.") },
+            confirmButton = { TextButton({
+                cancel = null
+                writer.save { put(e.kind,e.at,JSONObject(e.payload),e.id,"Storno","Kontobuchung aufgehoben",true) }
+            }) { Text("Stornieren") } },dismissButton = { TextButton({ cancel = null }) { Text("Abbrechen") } })
     }
 }
 

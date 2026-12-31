@@ -1,5 +1,6 @@
 package io.github.xnicolas99.zeiterfassung
 
+import android.content.Intent
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -7,6 +8,7 @@ import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
 import org.json.JSONObject
 import java.io.OutputStream
+import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.cos
@@ -24,31 +26,62 @@ private val descriptions = mapOf(
     "START" to "Arbeitsbeginn", "END" to "Feierabend", "PAUSE" to "Pausenbeginn",
     "RESUME" to "Pausenende", "NOTE" to "Notiz", "TASK" to "Tätigkeit", "LEAVE" to "Urlaub",
     "ABSENCE" to "Tagesart", "ENTITLEMENT" to "Urlaubsanspruch", "MODEL" to "Arbeitszeitmodell",
-    "ADJUST" to "Kontobewegung", "GEO" to "Standort"
+    "ADJUST" to "Kontobewegung", "GEO" to "Standort", "ACCOUNT" to "Kontobeginn",
+    "TIME" to "Systemzeit oder Zeitzone geändert"
 )
 
 private val fieldLabels = mapOf(
     "place" to "Ort", "company" to "Unternehmen", "text" to "Text", "mode" to "Art", "project" to "Projekt",
     "client" to "Kunde", "ticket" to "Ticket", "category" to "Kategorie", "state" to "Status", "type" to "Art",
     "end" to "Ende", "received" to "Empfangen", "measured" to "Messung", "accuracy" to "Genauigkeit (m)",
-    "event" to "Ereignis", "estimated" to "Geschätzt", "uncertain" to "Unsicher", "seconds" to "Sekunden"
+    "event" to "Ereignis", "estimated" to "Geschätzt", "uncertain" to "Unsicher", "seconds" to "Stunden",
+    "date" to "Datum", "until" to "Bis", "half" to "Halbtags", "credit" to "Tagessoll angerechnet",
+    "days" to "Tage", "extra" to "Zusätzlich", "carry" to "Übertrag", "sectionLabel" to "Abschnitt",
+    "wallTime" to "Gerätezeit", "timerTime" to "Timerzeit", "timerOffset" to "Zeitkorrektur", "action" to "Änderung",
+    "fixed" to "Monatssoll", "custom" to "Einzelwerte", "lat" to "Breite", "lon" to "Länge",
+    "gapBefore" to "Erkennungslücke"
 )
 
-private fun Entry.description(): String {
+internal fun Entry.reportLabel() = descriptions[kind] ?: kind
+
+internal fun Entry.reportDetails(): String {
     val obj = JSONObject(payload)
-    return obj.keys().asSequence().filter { obj.optString(it).isNotBlank() }.joinToString("   ·   ") { key ->
-        val value = when {
-            key in listOf("end", "received", "measured") && obj.optLong(key) > 0L -> stamp(obj.optLong(key))
-            key == "event" -> when (obj.optString(key)) {
+    // Internal references and values without effect stay in the machine-readable export.
+    fun hidden(key: String) = when (key) {
+        "placeId", "section" -> true
+        "fixed" -> str("mode") != workModels[2]
+        "end" -> kind == "LEAVE" && str("until").isNotBlank()
+        else -> str(key).isBlank()
+    }
+    return obj.keys().asSequence().filterNot(::hidden).joinToString("   ·   ") { key ->
+        val name = when {
+            kind == "MODEL" && key == "mode" -> "Berechnung"
+            kind == "MODEL" && key == "state" -> "Bundesland"
+            kind == "LEAVE" && key == "date" -> "Von"
+            else -> fieldLabels[key] ?: key
+        }
+        val value = when (key) {
+            "end", "received", "measured", "wallTime", "timerTime" ->
+                num(key).takeIf { it > 0L }?.let(::stamp) ?: "offen"
+            "date", "until" -> LocalDate.parse(str(key)).format(germanDate)
+            "event" -> when (str(key)) {
                 "ENTER" -> "Ankunft"
                 "EXIT" -> "Verlassen"
                 "VISIT" -> "Aufenthalt"
-                else -> obj.optString(key)
+                else -> str(key)
             }
-            obj.opt(key) is Boolean -> if (obj.getBoolean(key)) "ja" else "nein"
-            else -> obj.optString(key)
+            "action" -> when (str(key)) {
+                Intent.ACTION_TIMEZONE_CHANGED -> "Zeitzone"
+                Intent.ACTION_TIME_CHANGED -> "Uhrzeit"
+                else -> str(key)
+            }
+            "seconds" -> (if (num(key) > 0) "+" else "") + editableHours(num(key))
+            "timerOffset" -> "${num(key) / 1000} s".replace('-', '−')
+            "fixed", in weekdays -> editableHours(num(key))
+            "days", "extra", "carry" -> str(key).removeSuffix(".0").replace('.', ',')
+            else -> if (obj.opt(key) is Boolean) (if (flag(key)) "ja" else "nein") else str(key)
         }
-        "${fieldLabels[key] ?: key} $value"
+        "$name $value"
     }
 }
 
@@ -228,7 +261,7 @@ private class ReportPdf(private val report: Report, private val pdf: PdfDocument
             val seconds = (minOf(end, report.untilMs) - maxOf(task.at, report.startMs)).coerceAtLeast(0L) / 1000
             fit(38f)
             paragraph("${stamp(task.at)}   ·   ${duration(seconds)} im Zeitraum   ·   ${task.str("project")}", true)
-            paragraph(task.description())
+            paragraph(task.reportDetails())
         }
     }
 
@@ -254,9 +287,9 @@ private class ReportPdf(private val report: Report, private val pdf: PdfDocument
             }
             val date = if (e.kind == "ADJUST") e.date().format(germanDate) else stamp(e.at)
             val context = if (report.contextOnly(e)) "Kontext · " else ""
-            paragraph("$context$date   ·   ${descriptions[e.kind] ?: e.kind}   ·   $action   ·   Nr. ${e.seq} / ${versions[e.id]}", true)
+            paragraph("$context$date   ·   ${e.reportLabel()}   ·   $action   ·   Nr. ${e.seq} / ${versions[e.id]}", true)
             paragraph("Erfasst ${stamp(e.recorded)}   ·   ${e.source}   ·   Ursprungszone ${e.zone}   ${e.reason}", color = muted)
-            paragraph(e.description())
+            paragraph(e.reportDetails())
             y += 5f
         }
     }

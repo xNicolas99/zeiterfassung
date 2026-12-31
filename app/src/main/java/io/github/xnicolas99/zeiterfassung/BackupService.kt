@@ -15,6 +15,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
+import java.io.IOException
 import java.io.InputStream
 import java.net.URI
 import java.security.KeyStore
@@ -31,6 +32,7 @@ private const val VAULT = "WorkLog.Backup.1"
 private const val SECRET = "recovery"
 private const val DAV = "webdav"
 private const val DAILY = "encrypted-daily"
+private const val UPLOAD = "encrypted-upload"
 private val backupLock = Mutex()
 
 /** Keystore wraps automation secrets only. The portable files never depend on this device. */
@@ -102,7 +104,8 @@ internal class BackupVault(context: Context) {
             conn.setFixedLengthStreamingMode(file.length())
             conn.doOutput = true
             conn.outputStream.use { dest -> file.inputStream().use { it.copyTo(dest) } }
-            check(conn.responseCode in setOf(200, 201, 204))
+            val code = conn.responseCode
+            if (code !in setOf(200, 201, 204)) throw UploadRejected(code)
         } finally {
             conn.disconnect()
         }
@@ -272,8 +275,44 @@ fun scheduleBackup(context: Context) {
         manager.enqueueUniquePeriodicWork(DAILY, ExistingPeriodicWorkPolicy.KEEP,
             PeriodicWorkRequestBuilder<DailyBackupWorker>(1, TimeUnit.DAYS)
                 .setConstraints(Constraints.Builder().setRequiresStorageNotLow(true).build()).build())
-    } else manager.cancelUniqueWork(DAILY)
+    } else {
+        manager.cancelUniqueWork(DAILY)
+        manager.cancelUniqueWork(UPLOAD)
+    }
 }
+
+/** The server answered, but did not store the file. */
+internal class UploadRejected(val code: Int) : IllegalStateException("HTTP $code")
+
+internal enum class UploadState(val text: String) {
+    WAITING("Lokal geprüft, Upload ausstehend"),
+    DONE("Lokal geprüft und hochgeladen"),
+    PRESENT("Lokal geprüft, Datei liegt bereits auf dem Server"),
+    RETRY("Lokal geprüft, WebDAV nicht erreichbar. Weiterer Versuch folgt."),
+    FAILED("Lokal geprüft, WebDAV fehlgeschlagen. Ziel und Zugang prüfen.")
+}
+
+/** Repeats only what can recover without the user. Wrong credentials must not be sent again and again. */
+internal fun uploadState(send: () -> Unit): UploadState = try {
+    send()
+    UploadState.DONE
+} catch (e: UploadRejected) {
+    when {
+        // The name is unique, so an earlier attempt stored the file and only its answer was lost.
+        e.code == 412 -> UploadState.PRESENT
+        e.code in setOf(408, 423, 429) || e.code >= 500 -> UploadState.RETRY
+        else -> UploadState.FAILED
+    }
+} catch (_: IOException) {
+    UploadState.RETRY
+} catch (_: Exception) {
+    UploadState.FAILED
+}
+
+internal fun uploadRequest(name: String) = OneTimeWorkRequestBuilder<BackupUploadWorker>()
+    .setInputData(workDataOf("name" to name))
+    .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+    .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.MINUTES).build()
 
 class DailyBackupWorker(appContext: Context, params: WorkerParameters) : CoroutineWorker(appContext, params) {
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
@@ -288,16 +327,35 @@ class DailyBackupWorker(appContext: Context, params: WorkerParameters) : Corouti
             config.edit().putString("backupResult", "Lokale Sicherung fehlgeschlagen").apply()
             return@withContext Result.failure()
         }
-        val state = if (vault.cloud) {
-            try {
-                vault.upload(file)
-                "Lokal geprüft und hochgeladen"
-            } catch (_: Exception) {
-                diagnose(ctx, DiagnosticEvent.CLOUD_FAILED)
-                "Lokal geprüft, WebDAV fehlgeschlagen"
-            }
-        } else "Lokal geprüft"
-        config.edit().putString("backupResult", state).apply()
+        val cloud = vault.cloud
+        config.edit().putString("backupResult", if (cloud) UploadState.WAITING.text else "Lokal geprüft").apply()
+        // Each version is complete. A newer one replaces an upload that is still waiting.
+        if (cloud) WorkManager.getInstance(ctx)
+            .enqueueUniqueWork(UPLOAD, ExistingWorkPolicy.REPLACE, uploadRequest(file.name))
         Result.success()
+    }
+}
+
+/** Waits for a connection, so a daily backup made offline still reaches the server. */
+class BackupUploadWorker(appContext: Context, params: WorkerParameters) : CoroutineWorker(appContext, params) {
+    override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
+        val ctx = applicationContext
+        val vault = BackupVault(ctx)
+        val file = backupVersions(ctx).firstOrNull { it.name == inputData.getString("name") }
+        if (!vault.cloud || file == null) {
+            prefs(ctx).edit().putString("backupResult", "Lokal geprüft, Upload entfallen").apply()
+            return@withContext Result.success()
+        }
+        val state = uploadState { vault.upload(file) }
+        // A newer version or the user has ended this upload while it was running.
+        ensureActive()
+        prefs(ctx).edit().putString("backupResult", state.text).apply()
+        when (state) {
+            UploadState.DONE, UploadState.PRESENT -> Result.success()
+            else -> {
+                diagnose(ctx, DiagnosticEvent.CLOUD_FAILED)
+                if (state == UploadState.RETRY) Result.retry() else Result.failure()
+            }
+        }
     }
 }

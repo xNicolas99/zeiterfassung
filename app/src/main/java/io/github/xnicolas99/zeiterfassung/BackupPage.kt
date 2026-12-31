@@ -204,7 +204,7 @@ fun BackupPage(rows: List<Entry>) {
     }
 
     Panel("Nextcloud und WebDAV") {
-        Text("Optionaler HTTPS-Upload der täglichen Version in einen bestehenden Ordner. Sicherungen am Server separat verwalten. Zur Wiederherstellung zuerst die Datei herunterladen.")
+        Text("Optionaler HTTPS-Upload der täglichen Version in einen bestehenden Ordner. Ohne Verbindung holt WorkLog ihn später nach. Sicherungen am Server separat verwalten. Zur Wiederherstellung zuerst die Datei herunterladen.")
         if (cloud) {
             Text("WebDAV ist eingerichtet.")
             Action("Neueste lokale Version hochladen") {

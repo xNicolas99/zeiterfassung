@@ -176,6 +176,9 @@ fun CalendarPage(rows: List<Entry>, date: LocalDate, choose: (LocalDate) -> Unit
     key(date) { DayType(rows,date) }
 }
 
+/** Preselection only. The stored entry carries the choice of the user. */
+internal fun creditsTarget(type: String) = type in setOf("Krankheit","Feiertag","Berufsschule","Arbeitsfrei")
+
 @Composable
 private fun DayType(rows: List<Entry>,date: LocalDate) {
     val writer = rememberWriter()
@@ -186,10 +189,10 @@ private fun DayType(rows: List<Entry>,date: LocalDate) {
         Choice("Auswahl",type,listOf("Arbeitstag","Krankheit","Feiertag","Freizeitausgleich","Berufsschule",
             "Arbeitsfrei","Dienstreise","Homeoffice")) {
             type = it
-            credit = it in setOf("Krankheit","Feiertag","Berufsschule")
+            credit = creditsTarget(it)
         }
         if (type != "Arbeitstag") Toggle("Tagessoll anrechnen",credit) { credit = it }
-        Hint("Freizeitausgleich ohne Anrechnung baut Stunden ab. „Arbeitstag“ nimmt eine manuelle Tagesart zurück. Urlaub separat planen.")
+        Hint("Ohne Anrechnung zählt das offene Tagessoll als Minus. So baut Freizeitausgleich Stunden ab. „Arbeitstag“ nimmt eine manuelle Tagesart zurück. Urlaub separat planen.")
         Action("Tagesart speichern") {
             writer.save {
                 if (type == "Arbeitstag" && old == null) return@save

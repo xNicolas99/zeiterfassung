@@ -41,6 +41,52 @@ class ReportTest {
         assertFalse("beantragt.pdf" in Report(rows, options.copy(kind = ReportKind.JSON)).json().toString())
     }
 
+    private fun details(kind: String, data: String) = events(kind to data).single().reportDetails().split("   ·   ").toSet()
+
+    @Test fun historyNamesEveryKindInGerman() {
+        val names = listOf("TIME", "ACCOUNT", "START", "PAUSE", "RESUME", "END", "NOTE", "TASK", "LEAVE", "ABSENCE",
+            "ENTITLEMENT", "ADJUST", "MODEL", "GEO").associateWith { events(it to "{}").single().reportLabel() }
+        assertEquals("Systemzeit oder Zeitzone geändert", names["TIME"])
+        assertEquals("Kontobeginn", names["ACCOUNT"])
+        for ((kind, name) in names) assertNotEquals(kind, name)
+    }
+
+    @Test fun historyShowsClockAndTaskFieldsReadably() {
+        assertEquals(setOf("Ort Büro", "Art Arbeit"),
+            details("START", """{"place":"Büro","mode":"Arbeit","company":"","placeId":"4f1c"}"""))
+        assertEquals(setOf("Projekt Beispiel", "Ende offen"), details("TASK", """{"project":"Beispiel","end":0}"""))
+        assertEquals(setOf("Projekt Beispiel", "Ende ${stamp(now)}", "Gerätezeit ${stamp(now)}", "Timerzeit ${stamp(now)}"),
+            details("TASK", """{"project":"Beispiel","end":$now,"wallTime":$now,"timerTime":$now}"""))
+        assertEquals(setOf("Text Notiz", "Datum 10.03.2026", "Abschnitt Vormittag"),
+            details("NOTE", """{"text":"Notiz","date":"2026-03-10","section":"7a","sectionLabel":"Vormittag"}"""))
+        assertEquals(setOf("Zeitkorrektur −90 s"), details("START", """{"timerOffset":-90000}"""))
+    }
+
+    @Test fun historyShowsSystemAndAccountFieldsReadably() {
+        assertEquals(setOf("Änderung Zeitzone"), details("TIME", """{"action":"android.intent.action.TIMEZONE_CHANGED"}"""))
+        assertEquals(setOf("Änderung Uhrzeit"), details("TIME", """{"action":"android.intent.action.TIME_SET"}"""))
+        assertEquals(setOf("Datum 01.03.2026"), details("ACCOUNT", """{"date":"2026-03-01"}"""))
+        assertEquals(setOf("Stunden −04:30", "Art Auszahlung"), details("ADJUST", """{"seconds":-16200,"type":"Auszahlung"}"""))
+        assertEquals(setOf("Stunden +04:30:05"), details("ADJUST", """{"seconds":16205}"""))
+        assertEquals(setOf("Art Krankheit", "Tagessoll angerechnet ja"), details("ABSENCE", """{"type":"Krankheit","credit":true}"""))
+        assertEquals(setOf("Datum 01.01.2026", "Tage 30", "Zusätzlich 2,5", "Übertrag 0"),
+            details("ENTITLEMENT", """{"date":"2026-01-01","days":30.0,"extra":2.5,"carry":0}"""))
+        assertEquals(setOf("Von 04.03.2026", "Bis 06.03.2026", "Halbtags nein", "Status Geplant"),
+            details("LEAVE", """{"date":"2026-03-04","until":"2026-03-06","end":$now,"half":false,"state":"Geplant"}"""))
+    }
+
+    @Test fun historyShowsTheWorkingTimeModelReadably() {
+        assertEquals(setOf("Berechnung Kalender", "Bundesland SH", "Einzelwerte nein", "Mo 08:00", "Fr 06:30"),
+            details("MODEL", """{"mode":"Kalender","state":"SH","fixed":624000,"custom":false,"Mo":28800,"Fr":23400}"""))
+        assertEquals(setOf("Berechnung Festes Monatssoll", "Monatssoll 173:20"),
+            details("MODEL", """{"mode":"Festes Monatssoll","fixed":624000}"""))
+    }
+
+    @Test fun historyShowsLocationFieldsReadably() {
+        assertEquals(setOf("Ort Büro", "Ereignis Ankunft", "Breite 54.1", "Länge 9.2", "Erkennungslücke ja"),
+            details("GEO", """{"placeId":"4f1c","place":"Büro","event":"ENTER","lat":54.1,"lon":9.2,"gapBefore":true}"""))
+    }
+
     @Test fun spreadsheetUsesEscapingAndNumericCells() {
         val report = Report(events("ABSENCE" to """{"type":"=Test<&>"}"""), ReportOptions(ReportKind.EXCEL, date, date))
         val bytes = ByteArrayOutputStream()

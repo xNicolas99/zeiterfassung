@@ -1,13 +1,18 @@
 package io.github.xnicolas99.zeiterfassung
 
 import android.content.Intent
+import android.content.res.Configuration
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -108,12 +113,28 @@ private fun MainTabs(page: String, short: Boolean, select: (String) -> Unit) {
     }
 }
 
+private fun darkTheme(theme: String, system: Boolean) = theme == "Dunkel" || (theme == "System" && system)
+
+/**
+ * The app theme can differ from the system. Bar icons need contrast to what the app draws behind them.
+ * The first call stays registered and runs again after configuration changes, so it reads the current choice.
+ */
+internal fun ComponentActivity.applySystemBars() {
+    val transparent = android.graphics.Color.TRANSPARENT
+    val style = SystemBarStyle.auto(transparent,transparent) { resources ->
+        darkTheme(prefs(this).getString("theme","System") ?: "System",
+            resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES)
+    }
+    enableEdgeToEdge(style,style)
+}
+
 @Composable
 fun WorkLogScreen(rows: List<Entry>, request: Intent?, onRequestDone: () -> Unit) {
     val context = LocalContext.current
+    val activity = LocalActivity.current as? ComponentActivity
     val options = prefs(context)
     var theme by remember { mutableStateOf(options.getString("theme","System") ?: "System") }
-    val night = theme == "Dunkel" || (theme == "System" && isSystemInDarkTheme())
+    val night = darkTheme(theme,isSystemInDarkTheme())
     var route by rememberSaveable { mutableStateOf(Route("Heute")) }
     var stack by rememberSaveable { mutableStateOf(listOf<Route>()) }
     val page = route.page
@@ -212,6 +233,7 @@ fun WorkLogScreen(rows: List<Entry>, request: Intent?, onRequestDone: () -> Unit
                                 else -> SettingsPage(rows,go,theme) {
                                     theme = it
                                     options.edit().putString("theme",it).apply()
+                                    activity?.applySystemBars()
                                 }
                             }
                         }

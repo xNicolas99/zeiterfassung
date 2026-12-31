@@ -104,7 +104,8 @@ for test_name in weekAndModelAreReachableWithoutPermissions liveStartBreakResume
     limitDraftSurvivesRecreation vacationDraftsSurviveRecreation manualTimesSurviveRecreation \
     savedLimitsStayVisibleAfterRestoration clockCorrectionStaysOpenAfterRestoration vacationEditStaysOpenAfterRestoration \
     notificationTargetIsNotReopenedAfterRecreation repeatedNotificationOpensItsTargetAgain \
-    todayTitleChangesWhileOpen todayTitleIsCurrentAfterReturning \
+    todayTitleChangesWhileOpen todayTitleIsCurrentAfterReturning systemBarIconsFollowTheAppTheme \
+    pickersAreDarkInTheDarkTheme pickersAreLightInTheLightTheme accountBookingIsOnlyCancelledAfterConfirmation \
     cancellingPermissionKeepsCoordinatesAndShowsNextStepAboveAddress setupLinksEachNotificationChannelSeparately \
     mapCenterSupportsKeyboardAndAccessibilityWithoutOpeningOnlineMap \
     annualStatisticsKeepLabelAndHoursIntactAt320DpAndLargeText normalWidthKeepsHoursBesideLabel \

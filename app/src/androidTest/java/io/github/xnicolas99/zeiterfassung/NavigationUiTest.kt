@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
@@ -15,6 +16,7 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.TimeZone
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -74,6 +76,37 @@ class NavigationUiTest {
             changeDate()
             scenario.moveToState(Lifecycle.State.RESUMED)
             ui.onNodeWithText(title()).assertExists()
+        }
+    }
+
+    @Test fun systemBarIconsFollowTheAppTheme() {
+        val options = prefs(ApplicationProvider.getApplicationContext())
+        val before = options.getString("theme", null)
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                fun assertDarkIcons(expected: Boolean) = scenario.onActivity {
+                    // Some configuration changes reach the views without recreating the activity.
+                    it.window.decorView.dispatchConfigurationChanged(it.resources.configuration)
+                    val bars = WindowCompat.getInsetsController(it.window, it.window.decorView)
+                    assertEquals(expected, bars.isAppearanceLightStatusBars)
+                    assertEquals(expected, bars.isAppearanceLightNavigationBars)
+                }
+                fun choose(old: String, new: String) {
+                    ui.onNodeWithText(old).performScrollTo().performClick()
+                    ui.onNodeWithText(new).performClick()
+                    ui.waitForIdle()
+                }
+                ui.onNodeWithText("Optionen").performClick()
+                choose(before ?: "System", "Dunkel")
+                assertDarkIcons(false)
+                scenario.recreate()
+                ui.waitForIdle()
+                assertDarkIcons(false)
+                choose("Dunkel", "Hell")
+                assertDarkIcons(true)
+            }
+        } finally {
+            options.edit().putString("theme", before).commit()
         }
     }
 }
