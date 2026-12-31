@@ -65,6 +65,8 @@ class SystemEvents : BroadcastReceiver() {
     }
 }
 
+private const val REQUEST_DONE = "requestDone"
+
 class MainActivity : ComponentActivity() {
     private var locked by mutableStateOf(false)
     private var request by mutableStateOf<Intent?>(null)
@@ -83,14 +85,15 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         locked = prefs(this).getBoolean("lock",false)
         if (locked) secure(true)
-        request = navigation(intent)
+        // Android recreates the activity with its original intent. Open each target only once.
+        if (savedInstanceState?.getBoolean(REQUEST_DONE) != true) request = navigation(intent)
         val store = ledger(this)
         registerPlaces(this)
         setContent {
             val rows by store.flow.collectAsStateWithLifecycle(initialValue = emptyList())
             // Keep SAF result launchers alive while the system picker has focus.
             var opened by remember { mutableStateOf(!locked) }
-            if (opened) WorkLogScreen(rows,request)
+            if (opened) WorkLogScreen(rows,request) { request = null }
             if (locked) {
                 Dialog(onDismissRequest = { finish() }, properties = DialogProperties(
                     usePlatformDefaultWidth = false, dismissOnClickOutside = false,
@@ -110,6 +113,11 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         request = navigation(intent)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(REQUEST_DONE,request == null)
     }
 
     override fun onStop() {

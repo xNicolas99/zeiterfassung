@@ -35,6 +35,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.*
 import java.time.*
 import java.time.format.DateTimeFormatter
@@ -106,7 +109,7 @@ private fun MainTabs(page: String, short: Boolean, select: (String) -> Unit) {
 }
 
 @Composable
-fun WorkLogScreen(rows: List<Entry>, request: Intent?) {
+fun WorkLogScreen(rows: List<Entry>, request: Intent?, onRequestDone: () -> Unit) {
     val context = LocalContext.current
     val options = prefs(context)
     var theme by remember { mutableStateOf(options.getString("theme","System") ?: "System") }
@@ -138,6 +141,7 @@ fun WorkLogScreen(rows: List<Entry>, request: Intent?) {
     var lastIntent by rememberSaveable { mutableLongStateOf(0L) }
     LaunchedEffect(request) {
         if (request != null) {
+            onRequestDone()
             val at = request.getLongExtra("at",0L)
             val target = request.getStringExtra("page")
             val fresh = at != 0L && lastIntent != at
@@ -147,7 +151,6 @@ fun WorkLogScreen(rows: List<Entry>, request: Intent?) {
                 if (target != null) {
                     stack = emptyList()
                     route = Route(target,anchor)
-                    request.removeExtra("page")
                 } else choose(anchor)
             }
         }
@@ -173,8 +176,7 @@ fun WorkLogScreen(rows: List<Entry>, request: Intent?) {
                         if (page !in tabs) IconButton(::back) { Icon(Icons.AutoMirrored.Rounded.ArrowBack,"Zurück") }
                         Column(Modifier.weight(1f)) {
                             if (page == "Heute") {
-                                Text(LocalDate.now().format(DateTimeFormatter.ofPattern("EEEE, d. MMMM",Locale.GERMANY)),
-                                    style = MaterialTheme.typography.titleLarge,fontWeight = FontWeight.Bold)
+                                TodayTitle()
                                 Hint("WorkLog  ·  Heute")
                             } else Text(page,style = if (short || LocalDensity.current.fontScale > 1.2f) MaterialTheme.typography.titleMedium else MaterialTheme.typography.headlineSmall,fontWeight = FontWeight.Bold)
                         }
@@ -218,6 +220,22 @@ fun WorkLogScreen(rows: List<Entry>, request: Intent?) {
             }
         }
     }
+}
+
+@Composable
+private fun TodayTitle() {
+    val lifecycle = LocalLifecycleOwner.current
+    var today by remember { mutableStateOf(LocalDate.now()) }
+    LaunchedEffect(lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                today = LocalDate.now()
+                delay(15_000)
+            }
+        }
+    }
+    Text(today.format(DateTimeFormatter.ofPattern("EEEE, d. MMMM",Locale.GERMANY)),
+        style = MaterialTheme.typography.titleLarge,fontWeight = FontWeight.Bold)
 }
 
 @Composable

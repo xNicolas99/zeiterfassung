@@ -310,14 +310,13 @@ fun LimitsPage(rows: List<Entry>) {
     val fields = mapOf("max" to ("Arbeitstag in Stunden" to 10),"short" to ("Pause über 6 h in Minuten" to 30),
         "extended" to ("Pause über 9 h in Minuten" to 45),"min" to ("Ruhe in Stunden" to 11),
         "difference" to ("Abweichung in Minuten" to 30))
-    val on = remember { mutableStateMapOf<String,Boolean>().apply { switches.keys.forEach { put(it,current?.flag(it,true) != false) } } }
-    val values = remember { mutableStateMapOf<String,String>().apply {
-        fields.forEach { (k,f) -> put(k,current?.num(k)?.toString() ?: f.second.toString()) }
-    } }
+    // Restored before Room delivers the journal. Never rebuild the form from an empty list.
+    var on by rememberSaveable { mutableStateOf(switches.mapValues { current?.flag(it.key,true) != false }) }
+    var values by rememberSaveable { mutableStateOf(fields.mapValues { (k,f) -> (current?.num(k) ?: f.second).toString() }) }
     Panel("Unverbindliche Orientierung") {
         Text("Keine Rechtsprüfung. Die Hinweise ändern keine Zeitbuchung. Besondere Regeln und Ausnahmen bitte selbst prüfen.")
-        switches.forEach { (key,label) -> Toggle(label,on.getValue(key)) { on[key] = it } }
-        fields.forEach { (key,field) -> Field(field.first,values.getValue(key)) { values[key] = it } }
+        switches.forEach { (key,label) -> Toggle(label,on.getValue(key)) { on = on + (key to it) } }
+        fields.forEach { (key,field) -> Field(field.first,values.getValue(key)) { values = values + (key to it) } }
         Action("Grenzen speichern") {
             writer.save {
                 val obj = JSONObject()
