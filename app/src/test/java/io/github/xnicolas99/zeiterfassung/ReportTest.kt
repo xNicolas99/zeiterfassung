@@ -100,16 +100,60 @@ class ReportTest {
                 if (entry.name.endsWith("sheet1.xml")) {
                     assertEquals(2, document.getElementsByTagName("row").length)
                     assertEquals(0, document.getElementsByTagName("f").length)
-                    assertEquals(7, document.getElementsByTagName("v").length)
+                    assertEquals(14, document.getElementsByTagName("v").length)
                     assertTrue(document.documentElement.textContent.contains("=Test<&>"))
                 }
             }
         }
-        assertEquals(5, entries.size)
+        assertEquals(6, entries.size)
         val csv = ByteArrayOutputStream()
         report.writeCsv(csv)
         assertTrue(csv.toString("UTF-8").contains("\"'=Test<&>\""))
         assertEquals("\"-123\"", csvCell("-123"))
+        assertEquals("\"-1,50\"", csvCell("-1,50"))
+        for (text in listOf("-1,5+2", "-1,", "+1,50", "=1,50")) assertEquals("\"'$text\"", csvCell(text))
+    }
+
+    @Test fun tablesContainHoursNextToExactSeconds() {
+        val start = date.ms() + 8 * 3_600_000L
+        fun clock(seq: Long, kind: String, at: Long, previous: String) = Entry(seq, "c$seq", kind, at, "Europe/Berlin", at,
+            "Manuell", "", false, "{}", previous, "", 42L, 3).let { it.copy(hash = it.digest()) }
+        val begin = clock(1, "START", start, "")
+        val end = clock(2, "END", start + 5_430_000L, begin.hash)
+        val report = Report(listOf(begin, end), ReportOptions(ReportKind.CSV, date, date, now = now))
+        val (head, row) = report.table().toList()
+        val cells = head.zip(row).toMap()
+        assertEquals(20, head.size)
+        assertEquals("5430", cells["Netto (s)"])
+        assertEquals("1,51", cells["Netto (h)"])
+        assertEquals("8,00", cells["Soll (h)"])
+        assertEquals("-6,49", cells["Saldo (h)"])
+        assertEquals("0,00", cells["Pause (h)"])
+        // Existing column positions stay valid for templates and scripts.
+        assertEquals("Feiertag", head[12])
+
+        val workbook = ByteArrayOutputStream()
+        report.writeExcel(workbook)
+        var sheet = ""
+        ZipInputStream(workbook.toByteArray().inputStream()).use { zip ->
+            while (true) if ((zip.nextEntry ?: break).name.endsWith("sheet1.xml")) sheet = zip.readBytes().decodeToString()
+        }
+        assertTrue("""<c r="G2"><v>5430</v></c>""" in sheet)
+        assertTrue("""<c r="P2" s="1"><v>${5430 / 3600.0}</v></c>""" in sheet)
+    }
+
+    @Test fun cancelledDocumentsLeaveReportsButStayInBackups() {
+        val hash = "a".repeat(64)
+        val rows = events("FILE" to """{"name":"beispiel.pdf","sha256":"$hash","link":"","date":"2026-03-10"}""")
+        val file = rows.single()
+        val change = cancelDocument(file)
+        assertEquals(listOf("FILE", file.id, file.at, file.seq, true),
+            listOf(change.kind, change.id, change.at, change.expected, change.deleted))
+        val cancelled = file.copy(seq = 2, deleted = change.deleted, source = change.source, payload = change.data.toString())
+        val all = rows + cancelled
+        assertTrue(reportAttachments(all.active(), date, date).isEmpty())
+        assertEquals(setOf(hash), all.fileIds())
+        assertEquals("beispiel.pdf", cancelled.str("name"))
     }
 
     @Test fun fullBackupIncludesOriginalAttachmentAndFailsOnContentMismatch() {

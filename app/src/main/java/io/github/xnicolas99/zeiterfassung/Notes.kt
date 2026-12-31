@@ -83,6 +83,10 @@ internal fun checkedFile(context: Context, entry: Entry): File {
     return file
 }
 
+/** Hides a wrongly assigned document. The file and its first entry stay in the journal and in backups. */
+internal fun cancelDocument(file: Entry) = Change("FILE", file.at, JSONObject(file.payload), file.id,
+    "Storno", "Anhang storniert", deleted = true, expected = file.seq)
+
 /** Call only after explicit consent to share with an external viewer. */
 internal suspend fun openDocument(context: Context, file: Entry) {
     require(file.str("mime") in allowedTypes)
@@ -94,6 +98,7 @@ internal suspend fun openDocument(context: Context, file: Entry) {
     context.startActivity(Intent.createChooser(intent, "Anhang öffnen"))
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun Attach(rows: List<Entry>, date: LocalDate, link: String) {
     val context = LocalContext.current
@@ -103,6 +108,8 @@ fun Attach(rows: List<Entry>, date: LocalDate, link: String) {
     var importLink by rememberSaveable { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf<Entry?>(null) }
+    var cancel by remember { mutableStateOf<Entry?>(null) }
+    val writer = rememberWriter()
     val files = remember(rows, date, link) {
         rows.active().filter {
             it.kind == "FILE" && it.str("link") == link &&
@@ -149,7 +156,7 @@ fun Attach(rows: List<Entry>, date: LocalDate, link: String) {
             }
         }
     }
-    Hint("Nur zulässige eigene Dateien bis 64 MiB. Originale bleiben auch in verschlüsselten Sicherungen erhalten.")
+    Hint("Nur zulässige eigene Dateien bis 64 MiB. Originale bleiben auch nach einem Storno und in verschlüsselten Sicherungen erhalten.")
     if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
     Action("Dokument oder Foto hinzufügen") {
         if (!busy) {
@@ -164,7 +171,7 @@ fun Attach(rows: List<Entry>, date: LocalDate, link: String) {
         HorizontalDivider()
         Text(name)
         Hint("Importiert ${stamp(file.recorded)}\nSHA-256 · ${file.str("sha256")}")
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             TextButton(
                 enabled = !busy && mime in allowedTypes,
                 onClick = { confirm = file }
@@ -180,7 +187,21 @@ fun Attach(rows: List<Entry>, date: LocalDate, link: String) {
                     })
                 }
             ) { Text("Kopie speichern") }
+            TextButton(enabled = !busy && !writer.saving, onClick = { cancel = file }) { Text("Stornieren") }
         }
+    }
+    cancel?.let { file ->
+        AlertDialog(
+            onDismissRequest = { cancel = null }, title = { Text("Anhang stornieren?") },
+            text = { Text("„${displayFilename(file.str("name"))}“ verschwindet aus Listen und neuen Berichten. Die Datei bleibt im App-Speicher, im Journal und in Sicherungen erhalten.") },
+            dismissButton = { TextButton({ cancel = null }) { Text("Abbrechen") } },
+            confirmButton = {
+                TextButton({
+                    cancel = null
+                    writer.save("Storniert") { revise(listOf(cancelDocument(file))) }
+                }) { Text("Stornieren") }
+            }
+        )
     }
     confirm?.let { file ->
         AlertDialog(

@@ -12,6 +12,8 @@ import org.junit.runner.RunWith
 class WorkLogUiTest {
     @get:Rule val ui = createAndroidComposeRule<MainActivity>()
 
+    @Before fun loaded() = ui.awaitJournal()
+
     @Test fun weekAndModelAreReachableWithoutPermissions() {
         ui.onNodeWithText("Statistik").performClick()
         ui.onNodeWithText("Ist · gearbeitet").assertExists()
@@ -39,6 +41,7 @@ class WorkLogUiTest {
         }
         await("Arbeit beginnen")
         ui.activityRule.scenario.recreate()
+        ui.awaitJournal()
         await("Arbeit beginnen")
         val rows = runBlocking { store.rows() }
         Assert.assertEquals(listOf("START","PAUSE","RESUME","END"),rows.clocks().map { it.kind })

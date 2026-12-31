@@ -102,7 +102,16 @@ for test_name in weekAndModelAreReachableWithoutPermissions liveStartBreakResume
     payoutKeepsDirectionAcrossRecreation weekDraftSurvivesDateChangeAndRecreation annualReportAndBackKeepSelection \
     vacationOpensMatchingYearAndReport draftSurvivesRecreationAndDiscardNeedsConfirmation \
     limitDraftSurvivesRecreation vacationDraftsSurviveRecreation manualTimesSurviveRecreation \
-    savedLimitsStayVisibleAfterRestoration clockCorrectionStaysOpenAfterRestoration vacationEditStaysOpenAfterRestoration \
+    savedLimitsStayVisibleAfterRestoration clockCorrectionStaysOpenAfterRestoration \
+    vacationEditStaysOpenAfterRestoration vacationPlanAndEntitlementSurviveRestoration dayTypeDraftSurvivesRestoration \
+    manualEntrySurvivesRestoration weekModelSurvivesRestoration profileSurvivesRestoration \
+    accountFormsSurviveRestoration newTaskAndSelectedDaySurviveRestoration taskEditSurvivesRestoration \
+    projectFormSurvivesRestoration noteCorrectionSurvivesRestoration workplaceAndTraceFormsSurviveRestoration \
+    arrivalTimeSurvivesRestoration importSelectionSurvivesRestoration exportFormSurvivesRestoration \
+    backupFormsSurviveRestorationWithoutSecrets newWorkStartSurvivesRestoration workStartCorrectionSurvivesRestoration \
+    pagesWaitForTheJournal todayShowsTheBalanceUntilYesterday statisticsShowTheBalanceUntilYesterday \
+    accountStartingTodayHasNoBalanceUntilYesterday locationIsOnlyWatchedWhilePlacesAreRegistered \
+    switchingTheDeviceLocationRenewsTheRegistration documentIsOnlyCancelledAfterConfirmation \
     notificationTargetIsNotReopenedAfterRecreation repeatedNotificationOpensItsTargetAgain \
     todayTitleChangesWhileOpen todayTitleIsCurrentAfterReturning systemBarIconsFollowTheAppTheme \
     pickersAreDarkInTheDarkTheme pickersAreLightInTheLightTheme accountBookingIsOnlyCancelledAfterConfirmation \
@@ -134,6 +143,9 @@ if (( status != 0 )) || grep -qE '^INSTRUMENTATION_STATUS_CODE: -' "$out/tests.t
    ! grep -qE '^OK \([1-9][0-9]* tests?\)$' "$out/tests.txt" ||
    ! grep -q '^INSTRUMENTATION_CODE: -1$' "$out/tests.txt"; then
     echo 'Incomplete or failed Android tests.' >&2
+    # A system dialog in front, such as an unresponsive launcher, explains missing window focus.
+    device shell dumpsys window | grep -E 'mCurrentFocus|mFocusedApp' >&2 || true
+    device logcat -d -b events | grep -F am_anr >&2 || true
     device exec-out screencap -p > "$out/failure.png" || true
     exit 1
 fi

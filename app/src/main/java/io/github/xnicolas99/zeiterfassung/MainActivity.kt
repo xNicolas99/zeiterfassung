@@ -89,10 +89,10 @@ class MainActivity : ComponentActivity() {
         val store = ledger(this)
         registerPlaces(this)
         setContent {
-            val rows by store.flow.collectAsStateWithLifecycle(initialValue = emptyList())
+            val rows by store.flow.collectAsStateWithLifecycle<List<Entry>?>(initialValue = null)
             // Keep SAF result launchers alive while the system picker has focus.
             var opened by remember { mutableStateOf(!locked) }
-            if (opened) WorkLogScreen(rows,request) { request = null }
+            if (opened) WorkLogApp(rows,request) { request = null }
             if (locked) {
                 Dialog(onDismissRequest = { finish() }, properties = DialogProperties(
                     usePlatformDefaultWidth = false, dismissOnClickOutside = false,

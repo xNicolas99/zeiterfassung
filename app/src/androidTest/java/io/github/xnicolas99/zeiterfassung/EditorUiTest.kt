@@ -1,14 +1,10 @@
 package io.github.xnicolas99.zeiterfassung
 
-import android.view.View
-import android.view.ViewGroup
-import android.view.inspector.WindowInspector
-import android.widget.TimePicker
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import androidx.test.platform.app.InstrumentationRegistry
 import java.time.LocalDate
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -16,6 +12,8 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class EditorUiTest {
     @get:Rule val ui = createAndroidComposeRule<MainActivity>()
+
+    @Before fun loaded() = ui.awaitJournal()
 
     private fun open(text: String) = ui.onNodeWithText(text).performScrollTo().performClick()
 
@@ -27,6 +25,7 @@ class EditorUiTest {
         ui.onNodeWithText("Stunden (z. B. 4:30)").performScrollTo().performTextReplacement("2")
         ui.onNodeWithText("Begründung").performTextReplacement("Beispiel")
         ui.activityRule.scenario.recreate()
+        ui.awaitJournal()
         ui.onNodeWithText("Auszahlung").assertExists()
         ui.onNodeWithText("Beispiel").assertExists()
         ui.onNodeWithText("−02:00").assertExists()
@@ -39,6 +38,7 @@ class EditorUiTest {
         if (LocalDate.now().dayOfWeek.value != 1) open("Ab Wochenbeginn übernehmen")
         ui.onNodeWithContentDescription("Montag").assertIsOn()
         ui.activityRule.scenario.recreate()
+        ui.awaitJournal()
         ui.onNodeWithText("31:00").assertExists()
         ui.onNodeWithContentDescription("Samstag").assertIsOff()
     }
@@ -70,6 +70,7 @@ class EditorUiTest {
         ui.onNodeWithText("Arbeitstag in Stunden").performScrollTo().performTextReplacement("8")
         ui.onAllNodes(isToggleable()).onFirst().performScrollTo().performClick().assertIsOff()
         ui.activityRule.scenario.recreate()
+        ui.awaitJournal()
         ui.onNodeWithText("Arbeitstag in Stunden").assertTextContains("8")
         ui.onAllNodes(isToggleable()).onFirst().assertIsOff()
     }
@@ -83,6 +84,7 @@ class EditorUiTest {
         open("Anspruch und Übertrag ändern")
         ui.onNodeWithText("Vertragliche Tage").performScrollTo().performTextReplacement("30")
         ui.activityRule.scenario.recreate()
+        ui.awaitJournal()
         ui.onNodeWithText("Notiz zum Antrag").assertTextContains("Beispielantrag")
         ui.onNode(isToggleable()).assertIsOn()
         ui.onNodeWithText("Vertragliche Tage").assertTextContains("30")
@@ -90,25 +92,11 @@ class EditorUiTest {
 
     @Test fun manualTimesSurviveRecreation() {
         ui.onNodeWithContentDescription("Zeit nachtragen").performClick()
-        pickHour("Beginn  ·  08:00", 6)
-        pickHour("Ende  ·  16:00", 14)
+        ui.pickHour("Beginn  ·  08:00", 6)
+        ui.pickHour("Ende  ·  16:00", 14)
         ui.activityRule.scenario.recreate()
+        ui.awaitJournal()
         ui.onNodeWithText("Beginn  ·  06:00").assertExists()
         ui.onNodeWithText("Ende  ·  14:00").assertExists()
-    }
-
-    /** Uses the platform dialog behind the field. */
-    private fun pickHour(field: String, hour: Int) {
-        open(field)
-        InstrumentationRegistry.getInstrumentation().runOnMainSync {
-            val dialog = WindowInspector.getGlobalWindowViews().first { it.timePicker() != null }
-            dialog.timePicker()!!.hour = hour
-            dialog.findViewById<View>(android.R.id.button1).performClick()
-        }
-        ui.waitForIdle()
-    }
-
-    private fun View.timePicker(): TimePicker? = this as? TimePicker ?: (this as? ViewGroup)?.let { group ->
-        (0 until group.childCount).firstNotNullOfOrNull { group.getChildAt(it).timePicker() }
     }
 }

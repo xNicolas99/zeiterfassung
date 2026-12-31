@@ -120,6 +120,40 @@ internal suspend fun currentFix(context: Context, background: Boolean): PointFix
     }
 }
 
+internal const val LOCATION_SWITCH = "location-switch"
+internal const val LOCATION_CHECK = "location-check"
+
+/**
+ * Google Play services drops all geofences while the device location is off. Android announces the switch
+ * only to running apps and does not guarantee a change signal for the setting. The signal therefore gives
+ * a quick renewal, and a regular check covers a missed one as long as location is off.
+ */
+@Suppress("DEPRECATION") // The replacement is the broadcast that only reaches running apps.
+internal fun watchLocation(ctx: Context, active: Boolean, off: Boolean = false) {
+    val wm = WorkManager.getInstance(ctx)
+    if (active) {
+        val changed = Constraints.Builder()
+            .addContentUriTrigger(Settings.Secure.getUriFor(Settings.Secure.LOCATION_MODE), false)
+            .setTriggerContentUpdateDelay(1, TimeUnit.SECONDS)
+            .setTriggerContentMaxDelay(10, TimeUnit.SECONDS).build()
+        wm.enqueueUniqueWork(LOCATION_SWITCH, ExistingWorkPolicy.REPLACE,
+            OneTimeWorkRequestBuilder<LocationWatchWorker>().setConstraints(changed).build())
+    } else wm.cancelUniqueWork(LOCATION_SWITCH)
+    if (active && off) {
+        wm.enqueueUniquePeriodicWork(LOCATION_CHECK, ExistingPeriodicWorkPolicy.KEEP,
+            PeriodicWorkRequestBuilder<LocationWatchWorker>(15, TimeUnit.MINUTES)
+                .setInitialDelay(15, TimeUnit.MINUTES).addTag(LOCATION_CHECK).build())
+    } else wm.cancelUniqueWork(LOCATION_CHECK)
+}
+
+/** Only renews the registration. Presence at a workplace still needs its own signal and confirmation. */
+class LocationWatchWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result {
+        if (LOCATION_CHECK !in tags || applicationContext.locationOn()) registerPlaces(applicationContext)
+        return Result.success()
+    }
+}
+
 /** Enqueue durable work, including after device boot when a receiver may exit immediately. */
 fun registerPlaces(context: Context) {
     val wm = WorkManager.getInstance(context)
@@ -170,6 +204,8 @@ class RegisterPlacesWorker(context: Context, params: WorkerParameters) : Corouti
                 settings.getStringSet(FENCE_MARKERS, null),
                 Settings.Global.getInt(ctx.contentResolver, Settings.Global.BOOT_COUNT, -1),
                 settings.getLong(INTERRUPTED, 0L), now = System.currentTimeMillis())
+            // Watch before checking the switch below. A change in between then starts another renewal.
+            watchLocation(ctx, plan.ids.isNotEmpty())
             if (enabled && plan.ids.isEmpty()) diagnose(ctx, DiagnosticEvent.GEO_NO_PLACES)
             if (previous.isEmpty() && plan.ids.isEmpty()) {
                 report(if (enabled) "Keine aktiven Arbeitsorte" else "Ausgeschaltet")
@@ -186,7 +222,9 @@ class RegisterPlacesWorker(context: Context, params: WorkerParameters) : Corouti
             ctx.locationBlocker(true)?.let { blocker ->
                 interruptDetection(ctx)
                 diagnose(ctx, blocker)
-                report(if (blocker == DiagnosticEvent.GEO_PROVIDER_OFF) "Gerätestandort deaktiviert"
+                val off = blocker == DiagnosticEvent.GEO_PROVIDER_OFF
+                if (off) watchLocation(ctx, true, off = true)
+                report(if (off) "Gerätestandort deaktiviert. Die Registrierung folgt nach dem Einschalten"
                     else "Genauer Standort im Hintergrund fehlt")
                 return@withLock Result.success()
             }

@@ -65,6 +65,21 @@ class DialogUiTest {
         assertTrue(brightness("Zeit  ·  08:00") > 0.8f)
     }
 
+    @Test fun documentIsOnlyCancelledAfterConfirmation() {
+        val file = Entry(1, "synthetic", "FILE", date.ms(), "UTC", date.ms(), "Test", "", false,
+            JSONObject().put("name", "beispiel.pdf").put("mime", "application/pdf").put("sha256", "a".repeat(64))
+                .put("date", date.toString()).put("link", "").toString(), "", "", 0, 0)
+        ui.setContent {
+            MaterialTheme { Column(Modifier.verticalScroll(rememberScrollState())) { Attach(listOf(file), date, "") } }
+        }
+        ui.onNodeWithText("Stornieren").performScrollTo().performClick()
+        ui.onNodeWithText("Anhang stornieren?").assertExists()
+        ui.onNodeWithText("„beispiel.pdf“", substring = true).assertExists()
+        ui.onNodeWithText("Abbrechen").performClick()
+        ui.onNodeWithText("Anhang stornieren?").assertDoesNotExist()
+        ui.onNodeWithText("beispiel.pdf").assertExists()
+    }
+
     @Test fun accountBookingIsOnlyCancelledAfterConfirmation() {
         val booking = Entry(1, "synthetic", "ADJUST", date.ms(), "UTC", date.ms(), "Test", "Beispielgrund", false,
             JSONObject().put("seconds", 16_200).put("type", "Übertrag").put("date", date.toString()).toString(), "", "", 0, 0)

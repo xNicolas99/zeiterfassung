@@ -42,17 +42,21 @@ class NavigationUiTest {
 
     @Test fun notificationTargetIsNotReopenedAfterRecreation() {
         ActivityScenario.launch<MainActivity>(notification()).use { scenario ->
+            ui.awaitJournal()
             ui.onNodeWithText("Sicherung").assertExists()
             ui.onNodeWithText("Statistik").performClick()
             scenario.recreate()
+            ui.awaitJournal()
             ui.onNodeWithText("Ist · gearbeitet").assertExists()
         }
     }
 
     @Test fun repeatedNotificationOpensItsTargetAgain() {
         ActivityScenario.launch<MainActivity>(notification()).use { scenario ->
+            ui.awaitJournal()
             ui.onNodeWithText("Statistik").performClick()
             scenario.recreate()
+            ui.awaitJournal()
             scenario.onActivity {
                 InstrumentationRegistry.getInstrumentation().callActivityOnNewIntent(it, notification())
             }
@@ -62,6 +66,7 @@ class NavigationUiTest {
 
     @Test fun todayTitleChangesWhileOpen() {
         ActivityScenario.launch(MainActivity::class.java).use {
+            ui.awaitJournal()
             ui.onNodeWithText(title()).assertExists()
             changeDate()
             ui.mainClock.advanceTimeBy(20_000)
@@ -71,6 +76,7 @@ class NavigationUiTest {
 
     @Test fun todayTitleIsCurrentAfterReturning() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            ui.awaitJournal()
             ui.onNodeWithText(title()).assertExists()
             scenario.moveToState(Lifecycle.State.CREATED)
             changeDate()
@@ -84,6 +90,7 @@ class NavigationUiTest {
         val before = options.getString("theme", null)
         try {
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                ui.awaitJournal()
                 fun assertDarkIcons(expected: Boolean) = scenario.onActivity {
                     // Some configuration changes reach the views without recreating the activity.
                     it.window.decorView.dispatchConfigurationChanged(it.resources.configuration)
@@ -100,6 +107,7 @@ class NavigationUiTest {
                 choose(before ?: "System", "Dunkel")
                 assertDarkIcons(false)
                 scenario.recreate()
+                ui.awaitJournal()
                 ui.waitForIdle()
                 assertDarkIcons(false)
                 choose("Dunkel", "Hell")

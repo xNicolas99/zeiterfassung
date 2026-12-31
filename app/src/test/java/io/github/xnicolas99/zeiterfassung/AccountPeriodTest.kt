@@ -26,6 +26,21 @@ class AccountPeriodTest {
         assertEquals(0L,period.movement)
     }
 
+    @Test fun balanceUntilYesterdayLeavesOutTheTargetAndBookingsOfToday() {
+        val start = today.minusDays(1)
+        val rows = listOf(entry("account","ACCOUNT",start),entry("open","ADJUST",start,"Übertrag",9 * hour),
+            entry("paid","ADJUST",today,"Auszahlung",-2 * hour))
+        fun period(data: List<Day>, account: LocalDate = start) = requireNotNull(accountPeriod(rows,data,account,today))
+        val month = days(rows,today.withDayOfMonth(1),today.withDayOfMonth(31))
+        assertEquals(1 * hour,period(month).untilYesterday(0L,month,start,today))
+        // The earlier days are part of the previous balance when only today is shown.
+        val single = month.filter { it.date == today }
+        assertEquals(1 * hour,period(single).untilYesterday(1 * hour,single,start,today))
+        val past = month.filter { it.date < today }
+        assertNull(period(past).untilYesterday(0L,past,start,today))
+        assertNull(period(single,today).untilYesterday(0L,single,today,today))
+    }
+
     @Test fun adjustmentsAndTimeOffUseSameBoundariesAsAccountMovement() {
         val start = today.minusDays(1)
         val rows = listOf(

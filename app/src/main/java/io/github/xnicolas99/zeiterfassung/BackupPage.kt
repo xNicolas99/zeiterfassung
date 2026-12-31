@@ -32,12 +32,13 @@ fun BackupPage(rows: List<Entry>) {
     val vault = remember { BackupVault(context) }
     val scope = rememberCoroutineScope()
     var versions by remember { mutableStateOf(emptyList<File>()) }
+    // Passwords are never part of the saved state.
     var pass by remember { mutableStateOf("") }
     var repeatPass by remember { mutableStateOf("") }
     var saved by remember { mutableStateOf(vault.configured) }
     var cloud by remember { mutableStateOf(vault.cloud) }
     var daily by remember { mutableStateOf(options.getBoolean("dailyBackup", false)) }
-    var days by remember { mutableStateOf(options.getInt("backupDays", 30).toString()) }
+    var days by rememberSaveable { mutableStateOf(options.getInt("backupDays", 30).toString()) }
     var busy by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf(options.getString("backupResult", "").orEmpty()) }
     val lastRestore by produceState(0L, options) {
@@ -51,8 +52,8 @@ fun BackupPage(rows: List<Entry>) {
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
     var source by remember { mutableStateOf<(() -> InputStream)?>(null) }
     var preview by remember { mutableStateOf<BackupPreview?>(null) }
-    var server by remember { mutableStateOf("") }
-    var user by remember { mutableStateOf("") }
+    var server by rememberSaveable { mutableStateOf("") }
+    var user by rememberSaveable { mutableStateOf("") }
     var token by remember { mutableStateOf("") }
     val valid = pass.trim().length >= 12 && pass == repeatPass
 

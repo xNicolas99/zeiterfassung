@@ -3,6 +3,7 @@ package io.github.xnicolas99.zeiterfassung
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.OutputStream
+import java.math.RoundingMode
 import java.time.*
 import java.time.format.DateTimeFormatter
 import java.util.zip.ZipEntry
@@ -177,17 +178,24 @@ internal class Report(val all: List<Entry>, val options: ReportOptions) {
 
     fun table() = sequence {
         yield(listOf("Datum", "Tag", "Beginn", "Ende", "Brutto (s)", "Pause (s)", "Netto (s)", "Soll (s)",
-            "Anrechnung (s)", "Korrektur (s)", "Saldo (s)", "Art", "Feiertag"))
+            "Anrechnung (s)", "Korrektur (s)", "Saldo (s)", "Art", "Feiertag", "Brutto (h)", "Pause (h)", "Netto (h)",
+            "Soll (h)", "Anrechnung (h)", "Korrektur (h)", "Saldo (h)"))
         for (d in days) yield(listOf(
             d.date.toString(), d.date.dayOfWeek.getDisplayName(java.time.format.TextStyle.SHORT, java.util.Locale.GERMAN),
             d.start.reportTime(), d.end.reportTime(), d.gross.toString(), d.pause.toString(), d.net.toString(),
             d.target.toString(), d.credit.toString(), d.adjustment.toString(), d.delta.toString(), d.type, d.holiday
-        ))
+        ) + listOf(d.gross, d.pause, d.net, d.target, d.credit, d.adjustment, d.delta).map { it.decimalHours() })
     }
 }
 
+/** Seconds stay the exact value. Hours are rounded to two places for reading and calculating. */
+private fun Long.decimalHours() =
+    toBigDecimal().divide(3600.toBigDecimal(), 2, RoundingMode.HALF_UP).toPlainString().replace('.', ',')
+
+private val plainNumber = Regex("-?\\d+(,\\d+)?")
+
 internal fun csvCell(value: String): String {
-    val prefix = if (value.trimStart().firstOrNull() in listOf('=', '+', '-', '@') && value.toLongOrNull() == null) "'" else ""
+    val prefix = if (value.trimStart().firstOrNull() in listOf('=', '+', '-', '@') && !plainNumber.matches(value)) "'" else ""
     return "\"" + prefix + value.replace("\"", "\"\"") + "\""
 }
 
@@ -200,7 +208,7 @@ internal fun Report.writeCsv(dest: OutputStream) {
 
 private fun String.xml() = filter { it >= ' ' }.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
-/** Minimal Office Open XML with numeric seconds and explicit inline strings, never formulas. */
+/** Minimal Office Open XML with numeric seconds and hours and explicit inline strings, never formulas. */
 internal fun Report.writeExcel(dest: OutputStream) {
     val zip = ZipOutputStream(dest)
     fun item(name: String, value: String) {
@@ -217,21 +225,32 @@ internal fun Report.writeExcel(dest: OutputStream) {
         <Default Extension="xml" ContentType="application/xml"/>
         <Override PartName="/xl/workbook.xml" ContentType="$mime.sheet.main+xml"/>
         <Override PartName="/xl/worksheets/sheet1.xml" ContentType="$mime.worksheet+xml"/>
+        <Override PartName="/xl/styles.xml" ContentType="$mime.styles+xml"/>
         </Types>""")
     item("_rels/.rels", """<Relationships xmlns="$schema/package/2006/relationships">
         <Relationship Id="rId1" Type="$relation/officeDocument" Target="xl/workbook.xml"/></Relationships>""")
     item("xl/workbook.xml", """<workbook xmlns="$sheet" xmlns:r="$relation"><sheets>
         <sheet name="Arbeitszeiten" sheetId="1" r:id="rId1"/></sheets></workbook>""")
     item("xl/_rels/workbook.xml.rels", """<Relationships xmlns="$schema/package/2006/relationships">
-        <Relationship Id="rId1" Type="$relation/worksheet" Target="worksheets/sheet1.xml"/></Relationships>""")
+        <Relationship Id="rId1" Type="$relation/worksheet" Target="worksheets/sheet1.xml"/>
+        <Relationship Id="rId2" Type="$relation/styles" Target="styles.xml"/></Relationships>""")
+    // Style 1 shows hours with two places. The cells keep the full value.
+    item("xl/styles.xml", """<styleSheet xmlns="$sheet"><fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>
+        <fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>
+        <borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>
+        <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
+        <cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
+        <xf numFmtId="2" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs>
+        <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>""")
     zip.putNextEntry(ZipEntry("xl/worksheets/sheet1.xml"))
     val out = zip.bufferedWriter()
-    out.write("""<worksheet xmlns="$sheet"><cols><col min="1" max="13" width="18" customWidth="1"/></cols><sheetData>""")
+    out.write("""<worksheet xmlns="$sheet"><cols><col min="1" max="20" width="18" customWidth="1"/></cols><sheetData>""")
     for ((i, row) in table().withIndex()) {
         out.write("""<row r="${i+1}">""")
         for ((j, cell) in row.withIndex()) {
             val ref = ('A' + j).toString() + (i + 1)
             if (i > 0 && j in 4..10) out.write("""<c r="$ref"><v>$cell</v></c>""")
+            else if (i > 0 && j > 12) out.write("""<c r="$ref" s="1"><v>${row[j - 9].toLong() / 3600.0}</v></c>""")
             else out.write("""<c r="$ref" t="inlineStr"><is><t>${cell.xml()}</t></is></c>""")
         }
         out.write("</row>")

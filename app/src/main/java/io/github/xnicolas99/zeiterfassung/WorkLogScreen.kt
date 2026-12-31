@@ -5,6 +5,8 @@ import android.content.res.Configuration
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
@@ -126,6 +128,26 @@ internal fun ComponentActivity.applySystemBars() {
             resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES)
     }
     enableEdgeToEdge(style,style)
+}
+
+/** Pages take their defaults from the journal. Without it they would show and save an empty state. */
+@Composable
+fun WorkLogApp(rows: List<Entry>?, request: Intent?, onRequestDone: () -> Unit) {
+    if (rows != null) WorkLogScreen(rows,request,onRequestDone) else Loading()
+}
+
+@Composable
+private fun Loading() {
+    val theme = prefs(LocalContext.current).getString("theme","System") ?: "System"
+    var slow by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { delay(300); slow = true }
+    MaterialTheme(colorScheme = if (darkTheme(theme,isSystemInDarkTheme())) dark else light) {
+        Surface(Modifier.fillMaxSize().semantics { contentDescription = "Journal wird geladen" },
+            color = MaterialTheme.colorScheme.background) {
+            // Usually Room answers within a few frames. An indicator would only flicker.
+            if (slow) Box(contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+        }
+    }
 }
 
 @Composable
@@ -280,9 +302,10 @@ private fun Today(rows: List<Entry>, go: (String) -> Unit) {
     val totals = remember(rows,today) {
         days(rows,minOf(month,monday),maxOf(today.withDayOfMonth(today.lengthOfMonth()),monday.plusDays(6)))
     }
+    val account = remember(rows,today) { accountStart(rows,today) }
     val previous by produceState<Long?>(null,rows,today) {
         value = withContext(Dispatchers.Default) {
-            days(rows,accountStart(rows,today),today.minusDays(1)).sumOf { it.delta }
+            days(rows,account,today.minusDays(1)).sumOf { it.delta }
         }
     }
     val profile = rows.active().lastOrNull { it.kind == "PROFILE" }
@@ -344,13 +367,18 @@ private fun Today(rows: List<Entry>, go: (String) -> Unit) {
         }
         Row(Modifier.fillMaxWidth().padding(bottom = 16.dp),horizontalArrangement = Arrangement.SpaceEvenly) {
             listOf("Beginn" to (shownStart?.let { stamp(it).substring(11,16) } ?: "–:–"),
-                "Pause" to duration(daily.pause),"Zeitkonto" to (previous?.let { signed(currentBalance(accountStart(rows,today),daily,it)) } ?: "…"))
+                "Pause" to duration(daily.pause),"Zeitkonto" to (previous?.let { signed(currentBalance(account,daily,it)) } ?: "…"))
                 .forEach { (key,value) ->
                     Column(Modifier.weight(1f),horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(key,color = pale,fontSize = 12.sp)
                         Text(value,color = Color.White,fontWeight = FontWeight.Bold,fontSize = 18.sp)
                     }
                 }
+        }
+        // The balance above already owes today's full target. Show where the account stood before it.
+        previous?.takeIf { account < today }?.let {
+            Text("Zeitkonto bis gestern  ·  ${signed(it)}",Modifier.fillMaxWidth().padding(bottom = 16.dp),
+                color = Color.White,fontSize = 13.sp,textAlign = TextAlign.Center)
         }
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val stackButtons = state != "OFF" && maxWidth < 290.dp * LocalDensity.current.fontScale
