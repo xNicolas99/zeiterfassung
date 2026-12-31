@@ -6,6 +6,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.*
 import org.json.JSONException
@@ -15,6 +16,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.security.MessageDigest
 import java.time.LocalDate
+import java.util.BitSet
 import kotlin.math.roundToInt
 
 private data class Preview(
@@ -22,7 +24,13 @@ private data class Preview(
     val result: ImportPreview,
     val places: List<Workplace>,
     val mime: String
-)
+) {
+    /** Changes with the file, the workplaces and every rule that decides about the visits. */
+    val digest = MessageDigest.getInstance("SHA-256").run {
+        update(bytes)
+        digest(result.visits.joinToString("\n") { it.key }.toByteArray()).asHex()
+    }
+}
 
 private fun load(ctx: Context, uri: Uri, places: List<Workplace>): Preview {
     require(uri.scheme == "content") { "Datei bitte über den Android-Dateidialog öffnen." }
@@ -87,37 +95,56 @@ internal fun ImportPage(places: List<Workplace>, rows: List<Entry>) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var preview by remember { mutableStateOf<Preview?>(null) }
-    var selected by remember { mutableStateOf(setOf<String>()) }
-    var original by remember { mutableStateOf(false) }
+    // The file is read again after a restart. Thousands of visits would exceed the limit for saved state,
+    // so the ticks are bits in the order of the visits and only count for exactly the same visits.
+    var source by rememberSaveable { mutableStateOf<Uri?>(null) }
+    var contents by rememberSaveable { mutableStateOf("") }
+    var selected by rememberSaveable { mutableStateOf(BitSet()) }
+    var original by rememberSaveable { mutableStateOf(false) }
     var info by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
-    var page by remember { mutableIntStateOf(0) }
+    var page by rememberSaveable { mutableIntStateOf(0) }
+    var attempt by remember { mutableIntStateOf(0) }
+    fun discard() {
+        preview = null
+        source = null
+        contents = ""
+    }
+    suspend fun read(uri: Uri) {
+        busy = true
+        info = "Datei wird lokal geprüft …"
+        try {
+            val loaded = withContext(Dispatchers.IO) { load(ctx, uri, places) }
+            if (loaded.digest != contents) {
+                contents = loaded.digest
+                selected = BitSet()
+                original = false
+                page = 0
+            }
+            preview = loaded
+            info = ""
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            diagnose(ctx, DiagnosticEvent.GEO_IMPORT_FAILED)
+            discard()
+            info = when (e) {
+                is JSONException -> "Ungültiges JSON. Erwartet wird ein einzelner UTF-8-Export."
+                is SAXException -> "GPX ist fehlerhaft oder enthält externe Datenquellen."
+                is IllegalArgumentException -> e.message ?: "Ungültige Standortdatei."
+                else -> "Datei nicht lesbar. Bitte Format und Zugriffsrechte prüfen."
+            }
+        }
+        // Not reached when cancelled. The newer attempt is still busy then.
+        busy = false
+    }
+    // Choosing a file, even the same one again, ends an earlier attempt.
+    LaunchedEffect(source, attempt) { source?.let { read(it) } }
     val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
-            busy = true
-            info = "Datei wird lokal geprüft …"
-            preview = null
-            original = false
-            selected = emptySet()
-            page = 0
-            scope.launch {
-                try {
-                    preview = withContext(Dispatchers.IO) { load(ctx, uri, places) }
-                    info = ""
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    diagnose(ctx, DiagnosticEvent.GEO_IMPORT_FAILED)
-                    info = when (e) {
-                        is JSONException -> "Ungültiges JSON. Erwartet wird ein einzelner UTF-8-Export."
-                        is SAXException -> "GPX ist fehlerhaft oder enthält externe Datenquellen."
-                        is IllegalArgumentException -> e.message ?: "Ungültige Standortdatei."
-                        else -> "Datei nicht lesbar. Bitte Format und Zugriffsrechte prüfen."
-                    }
-                } finally {
-                    busy = false
-                }
-            }
+            discard()
+            source = uri
+            attempt++
         }
     }
     Panel("Standorte importieren") {
@@ -130,37 +157,37 @@ internal fun ImportPage(places: List<Workplace>, rows: List<Entry>) {
             val result = draft.result
             val available = remember(rows, draft) {
                 val known = rows.mapTo(hashSetOf()) { it.id }
-                result.visits.filter { it.key !in known }
+                result.visits.withIndex().filter { it.value.key !in known }
             }
             Text("${available.size} neue Aufenthalte · ${result.visits.size - available.size} bereits vorhanden")
             Text("${result.samples} Einzelmessungen · ${result.invalid} ungültige Datensätze")
             if (result.visits.isEmpty()) Text("Keine sicheren Zuordnungen. Prüfe Format, Zeitangaben und Radien. Einzelmessungen müssen über mindestens zwei Minuten zusammenpassen.")
             if (available.isNotEmpty()) {
-                if (available.any { it.fix.accuracy == null }) {
+                if (available.any { it.value.fix.accuracy == null }) {
                     Text("Für manche Aufenthalte fehlt die Genauigkeit. Bitte Ort und Zeit vor der Übernahme prüfen.")
                 }
-                Toggle("Alle neuen Aufenthalte auswählen", selected.size == available.size) { yes ->
-                    selected = if (yes) available.mapTo(hashSetOf()) { it.key } else emptySet()
+                Toggle("Alle neuen Aufenthalte auswählen", selected.cardinality() == available.size) { yes ->
+                    selected = BitSet().apply { if (yes) available.forEach { set(it.index) } }
                 }
-                available.drop(page * 10).take(10).forEach { v ->
-                    Toggle("${v.place.name} · ${stamp(v.fix.time)} bis ${stamp(v.end)}", v.key in selected) {
-                        selected = if (it) selected + v.key else selected - v.key
+                available.drop(page * 10).take(10).forEach { (index, v) ->
+                    Toggle("${v.place.name} · ${stamp(v.fix.time)} bis ${stamp(v.end)}", selected[index]) {
+                        selected = (selected.clone() as BitSet).apply { set(index, it) }
                     }
                 }
                 if (page > 0) Action("Vorherige Aufenthalte") { page-- }
                 if ((page + 1) * 10 < available.size) Action("Weitere Aufenthalte") { page++ }
                 Toggle("Unveränderte Originaldatei mit SHA-256 aufbewahren", original) { original = it }
                 if (original) Text("Das Original kann private Wege enthalten. Es bleibt dauerhaft im App-Speicher und in vollständigen verschlüsselten Sicherungen.")
-                if (selected.isNotEmpty() && !busy) Action("${selected.size} Aufenthalte importieren") {
+                if (!selected.isEmpty && !busy) Action("${selected.cardinality()} Aufenthalte importieren") {
                     // Capture consent at the tap, never from mutable UI state on the I/O thread.
-                    val ids = selected
+                    val ids = result.visits.filterIndexed { index, _ -> selected[index] }.mapTo(hashSetOf()) { it.key }
                     val retainOriginal = original
                     busy = true
                     scope.launch {
                         try {
                             val count = withContext(Dispatchers.IO) { importVisits(ctx, draft, ids, retainOriginal) }
                             info = "$count Aufenthalte importiert. Keine Arbeit gebucht."
-                            preview = null
+                            discard()
                         } catch (e: CancellationException) {
                             throw e
                         } catch (_: Exception) {
@@ -172,7 +199,7 @@ internal fun ImportPage(places: List<Workplace>, rows: List<Entry>) {
                     }
                 }
             }
-            if (!busy) Action("Vorschau verwerfen") { preview = null }
+            if (!busy) Action("Vorschau verwerfen") { discard() }
         }
     }
 }

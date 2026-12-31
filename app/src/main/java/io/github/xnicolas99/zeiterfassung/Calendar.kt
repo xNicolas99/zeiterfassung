@@ -10,6 +10,7 @@ import androidx.compose.material.icons.automirrored.rounded.NoteAdd
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
@@ -176,20 +177,23 @@ fun CalendarPage(rows: List<Entry>, date: LocalDate, choose: (LocalDate) -> Unit
     key(date) { DayType(rows,date) }
 }
 
+/** Preselection only. The stored entry carries the choice of the user. */
+internal fun creditsTarget(type: String) = type in setOf("Krankheit","Feiertag","Berufsschule","Arbeitsfrei")
+
 @Composable
 private fun DayType(rows: List<Entry>,date: LocalDate) {
     val writer = rememberWriter()
     val old = rows.active().lastOrNull { it.kind == "ABSENCE" && it.date() == date }
-    var type by remember(old) { mutableStateOf(old?.str("type") ?: "Arbeitstag") }
-    var credit by remember(old) { mutableStateOf(old?.flag("credit") == true) }
+    var type by rememberSaveable(old?.seq) { mutableStateOf(old?.str("type") ?: "Arbeitstag") }
+    var credit by rememberSaveable(old?.seq) { mutableStateOf(old?.flag("credit") == true) }
     Panel("Tagesart") {
         Choice("Auswahl",type,listOf("Arbeitstag","Krankheit","Feiertag","Freizeitausgleich","Berufsschule",
             "Arbeitsfrei","Dienstreise","Homeoffice")) {
             type = it
-            credit = it in setOf("Krankheit","Feiertag","Berufsschule")
+            credit = creditsTarget(it)
         }
         if (type != "Arbeitstag") Toggle("Tagessoll anrechnen",credit) { credit = it }
-        Hint("Freizeitausgleich ohne Anrechnung baut Stunden ab. „Arbeitstag“ nimmt eine manuelle Tagesart zurück. Urlaub separat planen.")
+        Hint("Ohne Anrechnung zählt das offene Tagessoll als Minus. So baut Freizeitausgleich Stunden ab. „Arbeitstag“ nimmt eine manuelle Tagesart zurück. Urlaub separat planen.")
         Action("Tagesart speichern") {
             writer.save {
                 if (type == "Arbeitstag" && old == null) return@save
@@ -236,6 +240,11 @@ internal data class AccountPeriod(
 ) {
     val movement get() = earnedMinusTarget + payouts + otherAdjustments
 }
+
+/** Balance without today, whose full target counts from midnight. Null if the period has no such difference. */
+internal fun AccountPeriod.untilYesterday(previous: Long, data: List<Day>, account: LocalDate, today: LocalDate): Long? =
+    if (until != today || account >= today) null
+    else previous + movement - data.filter { it.date == today }.sumOf { it.delta }
 
 // The selected calendar period may include days before the account opened and future days.
 // Only include the intersection in every component of the account, including manual entries.
@@ -300,6 +309,7 @@ fun AnalysisPage(rows: List<Entry>, date: LocalDate, choose: (LocalDate) -> Unit
             PairLine("Überträge & Korrekturen",signed(activity.otherAdjustments))
             PairLine("Kontobewegung",signed(activity.movement))
             PairLine("Stand bis ${activity.until.format(germanDate)}",prev?.let { signed(it + activity.movement) } ?: "…")
+            prev?.let { activity.untilYesterday(it,data,account,now) }?.let { PairLine("Stand bis gestern",signed(it)) }
             Hint("Kontobeginn am ${account.format(germanDate)}. Der Stand enthält das volle Soll bis zum angezeigten Stichtag.")
         }
         Link("Übertrag oder Auszahlung",Icons.Rounded.AccountBalanceWallet) { go("Konto") }

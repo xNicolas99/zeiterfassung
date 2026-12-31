@@ -1,13 +1,20 @@
 package io.github.xnicolas99.zeiterfassung
 
 import android.content.Intent
+import android.content.res.Configuration
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -35,6 +42,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.*
 import java.time.*
 import java.time.format.DateTimeFormatter
@@ -105,12 +115,48 @@ private fun MainTabs(page: String, short: Boolean, select: (String) -> Unit) {
     }
 }
 
+private fun darkTheme(theme: String, system: Boolean) = theme == "Dunkel" || (theme == "System" && system)
+
+/**
+ * The app theme can differ from the system. Bar icons need contrast to what the app draws behind them.
+ * The first call stays registered and runs again after configuration changes, so it reads the current choice.
+ */
+internal fun ComponentActivity.applySystemBars() {
+    val transparent = android.graphics.Color.TRANSPARENT
+    val style = SystemBarStyle.auto(transparent,transparent) { resources ->
+        darkTheme(prefs(this).getString("theme","System") ?: "System",
+            resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES)
+    }
+    enableEdgeToEdge(style,style)
+}
+
+/** Pages take their defaults from the journal. Without it they would show and save an empty state. */
 @Composable
-fun WorkLogScreen(rows: List<Entry>, request: Intent?) {
+fun WorkLogApp(rows: List<Entry>?, request: Intent?, onRequestDone: () -> Unit) {
+    if (rows != null) WorkLogScreen(rows,request,onRequestDone) else Loading()
+}
+
+@Composable
+private fun Loading() {
+    val theme = prefs(LocalContext.current).getString("theme","System") ?: "System"
+    var slow by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { delay(300); slow = true }
+    MaterialTheme(colorScheme = if (darkTheme(theme,isSystemInDarkTheme())) dark else light) {
+        Surface(Modifier.fillMaxSize().semantics { contentDescription = "Journal wird geladen" },
+            color = MaterialTheme.colorScheme.background) {
+            // Usually Room answers within a few frames. An indicator would only flicker.
+            if (slow) Box(contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+        }
+    }
+}
+
+@Composable
+fun WorkLogScreen(rows: List<Entry>, request: Intent?, onRequestDone: () -> Unit) {
     val context = LocalContext.current
+    val activity = LocalActivity.current as? ComponentActivity
     val options = prefs(context)
     var theme by remember { mutableStateOf(options.getString("theme","System") ?: "System") }
-    val night = theme == "Dunkel" || (theme == "System" && isSystemInDarkTheme())
+    val night = darkTheme(theme,isSystemInDarkTheme())
     var route by rememberSaveable { mutableStateOf(Route("Heute")) }
     var stack by rememberSaveable { mutableStateOf(listOf<Route>()) }
     val page = route.page
@@ -138,6 +184,7 @@ fun WorkLogScreen(rows: List<Entry>, request: Intent?) {
     var lastIntent by rememberSaveable { mutableLongStateOf(0L) }
     LaunchedEffect(request) {
         if (request != null) {
+            onRequestDone()
             val at = request.getLongExtra("at",0L)
             val target = request.getStringExtra("page")
             val fresh = at != 0L && lastIntent != at
@@ -147,7 +194,6 @@ fun WorkLogScreen(rows: List<Entry>, request: Intent?) {
                 if (target != null) {
                     stack = emptyList()
                     route = Route(target,anchor)
-                    request.removeExtra("page")
                 } else choose(anchor)
             }
         }
@@ -173,8 +219,7 @@ fun WorkLogScreen(rows: List<Entry>, request: Intent?) {
                         if (page !in tabs) IconButton(::back) { Icon(Icons.AutoMirrored.Rounded.ArrowBack,"Zurück") }
                         Column(Modifier.weight(1f)) {
                             if (page == "Heute") {
-                                Text(LocalDate.now().format(DateTimeFormatter.ofPattern("EEEE, d. MMMM",Locale.GERMANY)),
-                                    style = MaterialTheme.typography.titleLarge,fontWeight = FontWeight.Bold)
+                                TodayTitle()
                                 Hint("WorkLog  ·  Heute")
                             } else Text(page,style = if (short || LocalDensity.current.fontScale > 1.2f) MaterialTheme.typography.titleMedium else MaterialTheme.typography.headlineSmall,fontWeight = FontWeight.Bold)
                         }
@@ -210,6 +255,7 @@ fun WorkLogScreen(rows: List<Entry>, request: Intent?) {
                                 else -> SettingsPage(rows,go,theme) {
                                     theme = it
                                     options.edit().putString("theme",it).apply()
+                                    activity?.applySystemBars()
                                 }
                             }
                         }
@@ -218,6 +264,22 @@ fun WorkLogScreen(rows: List<Entry>, request: Intent?) {
             }
         }
     }
+}
+
+@Composable
+private fun TodayTitle() {
+    val lifecycle = LocalLifecycleOwner.current
+    var today by remember { mutableStateOf(LocalDate.now()) }
+    LaunchedEffect(lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                today = LocalDate.now()
+                delay(15_000)
+            }
+        }
+    }
+    Text(today.format(DateTimeFormatter.ofPattern("EEEE, d. MMMM",Locale.GERMANY)),
+        style = MaterialTheme.typography.titleLarge,fontWeight = FontWeight.Bold)
 }
 
 @Composable
@@ -240,9 +302,10 @@ private fun Today(rows: List<Entry>, go: (String) -> Unit) {
     val totals = remember(rows,today) {
         days(rows,minOf(month,monday),maxOf(today.withDayOfMonth(today.lengthOfMonth()),monday.plusDays(6)))
     }
+    val account = remember(rows,today) { accountStart(rows,today) }
     val previous by produceState<Long?>(null,rows,today) {
         value = withContext(Dispatchers.Default) {
-            days(rows,accountStart(rows,today),today.minusDays(1)).sumOf { it.delta }
+            days(rows,account,today.minusDays(1)).sumOf { it.delta }
         }
     }
     val profile = rows.active().lastOrNull { it.kind == "PROFILE" }
@@ -304,13 +367,18 @@ private fun Today(rows: List<Entry>, go: (String) -> Unit) {
         }
         Row(Modifier.fillMaxWidth().padding(bottom = 16.dp),horizontalArrangement = Arrangement.SpaceEvenly) {
             listOf("Beginn" to (shownStart?.let { stamp(it).substring(11,16) } ?: "–:–"),
-                "Pause" to duration(daily.pause),"Zeitkonto" to (previous?.let { signed(currentBalance(accountStart(rows,today),daily,it)) } ?: "…"))
+                "Pause" to duration(daily.pause),"Zeitkonto" to (previous?.let { signed(currentBalance(account,daily,it)) } ?: "…"))
                 .forEach { (key,value) ->
                     Column(Modifier.weight(1f),horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(key,color = pale,fontSize = 12.sp)
                         Text(value,color = Color.White,fontWeight = FontWeight.Bold,fontSize = 18.sp)
                     }
                 }
+        }
+        // The balance above already owes today's full target. Show where the account stood before it.
+        previous?.takeIf { account < today }?.let {
+            Text("Zeitkonto bis gestern  ·  ${signed(it)}",Modifier.fillMaxWidth().padding(bottom = 16.dp),
+                color = Color.White,fontSize = 13.sp,textAlign = TextAlign.Center)
         }
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val stackButtons = state != "OFF" && maxWidth < 290.dp * LocalDensity.current.fontScale

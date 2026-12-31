@@ -24,10 +24,10 @@ fun ManualPage(rows: List<Entry>, date: LocalDate, back: () -> Unit) {
     var company by rememberSaveable { mutableStateOf(profile?.str("company").orEmpty()) }
     var place by rememberSaveable { mutableStateOf(profile?.str("place").orEmpty()) }
     var kind by rememberSaveable { mutableStateOf("Arbeitsabschnitt") }
-    var from by remember { mutableStateOf(date) }
-    var until by remember { mutableStateOf(date) }
-    var start by remember { mutableStateOf(LocalTime.of(8,0)) }
-    var end by remember { mutableStateOf(LocalTime.of(16,0)) }
+    var from by rememberSaveable { mutableStateOf(date) }
+    var until by rememberSaveable { mutableStateOf(date) }
+    var start by rememberSaveable { mutableStateOf(LocalTime.of(8,0)) }
+    var end by rememberSaveable { mutableStateOf(LocalTime.of(16,0)) }
     val pause = kind == "Pause" || kind == "Arbeitsunterbrechung"
     Panel("Zeit nachtragen") {
         Choice("Buchung",kind,listOf("Arbeitsabschnitt","Pause","Arbeitsunterbrechung","Offener Beginn","Arbeitsende")) { kind = it }
@@ -93,8 +93,8 @@ private fun Entry.title() = when (kind) {
 private fun Correction(rows: List<Entry>,event: Entry,close: () -> Unit) {
     val writer = rememberWriter()
     val original = event.at.local()
-    var date by remember { mutableStateOf(original.toLocalDate()) }
-    var time by remember { mutableStateOf(original.toLocalTime()) }
+    var date by rememberSaveable { mutableStateOf(original.toLocalDate()) }
+    var time by rememberSaveable { mutableStateOf(original.toLocalTime()) }
     var reason by rememberSaveable { mutableStateOf("") }
     var company by rememberSaveable { mutableStateOf(event.str("company")) }
     var place by rememberSaveable { mutableStateOf(event.str("place")) }
@@ -159,7 +159,7 @@ fun TimelinePage(rows: List<Entry>, date: LocalDate, choose: (LocalDate) -> Unit
         }
         (rows.clocks().filter { it.date() == date } + others).sortedBy { it.at }
     }
-    var editing by remember(date) { mutableStateOf<String?>(null) }
+    var editing by rememberSaveable(date) { mutableStateOf<String?>(null) }
     Panel("Tagesverlauf") {
         if (events.isEmpty()) Text("Für diesen Tag liegen keine Ereignisse vor.")
         events.forEach { event ->

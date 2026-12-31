@@ -6,6 +6,7 @@ import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -49,15 +50,15 @@ private fun EntitlementForm(rows: List<Entry>, year: Int) {
     val current = rows.active().lastOrNull { it.kind == "ENTITLEMENT" && it.date().year == year }
     val writer = rememberWriter()
     val ctx = LocalContext.current
-    var editing by remember(year) { mutableStateOf(false) }
+    var editing by rememberSaveable(year) { mutableStateOf(false) }
     if (!editing) {
         Action("Anspruch und Übertrag ändern") { editing = true }
         return
     }
-    var base by remember { mutableStateOf(current?.amount("days")?.asDays() ?: "24") }
-    var extra by remember { mutableStateOf(current?.amount("extra")?.asDays() ?: "0") }
-    var carry by remember { mutableStateOf(current?.amount("carry")?.asDays() ?: "0") }
-    var reason by remember { mutableStateOf("") }
+    var base by rememberSaveable { mutableStateOf(current?.amount("days")?.asDays() ?: "24") }
+    var extra by rememberSaveable { mutableStateOf(current?.amount("extra")?.asDays() ?: "0") }
+    var carry by rememberSaveable { mutableStateOf(current?.amount("carry")?.asDays() ?: "0") }
+    var reason by rememberSaveable { mutableStateOf("") }
     val prior = remember(rows, year) { vacation(rows, year - 1) }
     Panel("Jahresanspruch $year") {
         Field("Vertragliche Tage", base) { base = it }
@@ -91,12 +92,12 @@ private fun EntitlementForm(rows: List<Entry>, year: Int) {
 private fun LeaveForm(rows: List<Entry>, initialDate: LocalDate, current: Entry?, close: (LocalDate?) -> Unit) {
     val writer = rememberWriter()
     val ctx = LocalContext.current
-    var start by remember { mutableStateOf(current?.date() ?: initialDate) }
-    var end by remember { mutableStateOf(current?.leaveEnd() ?: start) }
-    var state by remember { mutableStateOf(current?.str("state") ?: leaveStates.first()) }
-    var half by remember { mutableStateOf(current?.flag("half") == true) }
-    var text by remember { mutableStateOf(current?.str("text").orEmpty()) }
-    var reason by remember { mutableStateOf("") }
+    var start by rememberSaveable { mutableStateOf(current?.date() ?: initialDate) }
+    var end by rememberSaveable { mutableStateOf(current?.leaveEnd() ?: start) }
+    var state by rememberSaveable { mutableStateOf(current?.str("state") ?: leaveStates.first()) }
+    var half by rememberSaveable { mutableStateOf(current?.flag("half") == true) }
+    var text by rememberSaveable { mutableStateOf(current?.str("text").orEmpty()) }
+    var reason by rememberSaveable { mutableStateOf("") }
     val counts = remember(rows, start, end, half) {
         if (start <= end) requiredLeave(rows, start, end, half) else emptyMap()
     }
@@ -135,7 +136,7 @@ private fun LeaveForm(rows: List<Entry>, initialDate: LocalDate, current: Entry?
 @Composable
 fun VacationPage(rows: List<Entry>, date: LocalDate, choose: (LocalDate) -> Unit, onExport: () -> Unit) {
     val year = date.year
-    var planning by remember(date) { mutableStateOf(false) }
+    var planning by rememberSaveable(date) { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween) {
         IconButton({ choose(date.minusYears(1)); planning = false }) { Icon(Icons.Rounded.ChevronLeft, "Vorjahr") }
@@ -166,8 +167,8 @@ fun VacationPage(rows: List<Entry>, date: LocalDate, choose: (LocalDate) -> Unit
     Panel("Urlaubszeiträume") {
         if (selected.isEmpty()) Hint("Für $year sind keine Zeiträume eingetragen.")
         for (entry in selected) key(entry.id, entry.seq) {
-            var expanded by remember { mutableStateOf(false) }
-            var editing by remember { mutableStateOf(false) }
+            var expanded by rememberSaveable { mutableStateOf(false) }
+            var editing by rememberSaveable { mutableStateOf(false) }
             OutlinedCard(onClick = { expanded = !expanded }, modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(14.dp)) {
                     Text(entry.description(), style = MaterialTheme.typography.titleSmall)

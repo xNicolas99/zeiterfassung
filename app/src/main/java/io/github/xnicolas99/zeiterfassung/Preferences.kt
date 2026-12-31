@@ -264,6 +264,7 @@ fun AccountPage(rows: List<Entry>, date: LocalDate) {
     var amount by rememberSaveable { mutableStateOf("") }
     var negative by rememberSaveable { mutableStateOf(false) }
     var reason by rememberSaveable { mutableStateOf("") }
+    var cancel by remember { mutableStateOf<Entry?>(null) }
     Panel("Fortlaufendes Zeitkonto") {
         DateField("Kontobeginn",start) { startDraft = it }
         Hint("Ohne Festlegung gilt die erste Buchung. Ab Beginn zählen auch Tage ohne erfasste Arbeit. Frühere Einträge bleiben im Journal.")
@@ -294,10 +295,17 @@ fun AccountPage(rows: List<Entry>, date: LocalDate) {
         rows.active().filter { it.kind == "ADJUST" }.sortedByDescending { it.at }.forEach { e ->
             PairLine("${e.date().format(germanDate)} · ${e.str("type")}",signed(e.num("seconds")))
             Hint(e.reason)
-            TextButton({ writer.save { put(e.kind,e.at,JSONObject(e.payload),e.id,"Storno","Kontobuchung aufgehoben",true) } }) {
-                Text("Stornieren")
-            }
+            TextButton({ cancel = e }) { Text("Stornieren") }
         }
+    }
+    cancel?.let { e ->
+        AlertDialog(onDismissRequest = { cancel = null },title = { Text("Storno bestätigen") },
+            text = { Text("${e.str("type")} vom ${e.date().format(germanDate)} über ${signed(e.num("seconds"))} h zurücknehmen? " +
+                "Der bisherige Stand bleibt im Journal.") },
+            confirmButton = { TextButton({
+                cancel = null
+                writer.save { put(e.kind,e.at,JSONObject(e.payload),e.id,"Storno","Kontobuchung aufgehoben",true) }
+            }) { Text("Stornieren") } },dismissButton = { TextButton({ cancel = null }) { Text("Abbrechen") } })
     }
 }
 
@@ -310,14 +318,12 @@ fun LimitsPage(rows: List<Entry>) {
     val fields = mapOf("max" to ("Arbeitstag in Stunden" to 10),"short" to ("Pause über 6 h in Minuten" to 30),
         "extended" to ("Pause über 9 h in Minuten" to 45),"min" to ("Ruhe in Stunden" to 11),
         "difference" to ("Abweichung in Minuten" to 30))
-    val on = remember { mutableStateMapOf<String,Boolean>().apply { switches.keys.forEach { put(it,current?.flag(it,true) != false) } } }
-    val values = remember { mutableStateMapOf<String,String>().apply {
-        fields.forEach { (k,f) -> put(k,current?.num(k)?.toString() ?: f.second.toString()) }
-    } }
+    var on by rememberSaveable { mutableStateOf(switches.mapValues { current?.flag(it.key,true) != false }) }
+    var values by rememberSaveable { mutableStateOf(fields.mapValues { (k,f) -> (current?.num(k) ?: f.second).toString() }) }
     Panel("Unverbindliche Orientierung") {
         Text("Keine Rechtsprüfung. Die Hinweise ändern keine Zeitbuchung. Besondere Regeln und Ausnahmen bitte selbst prüfen.")
-        switches.forEach { (key,label) -> Toggle(label,on.getValue(key)) { on[key] = it } }
-        fields.forEach { (key,field) -> Field(field.first,values.getValue(key)) { values[key] = it } }
+        switches.forEach { (key,label) -> Toggle(label,on.getValue(key)) { on = on + (key to it) } }
+        fields.forEach { (key,field) -> Field(field.first,values.getValue(key)) { values = values + (key to it) } }
         Action("Grenzen speichern") {
             writer.save {
                 val obj = JSONObject()

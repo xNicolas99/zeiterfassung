@@ -5,6 +5,7 @@ import android.app.TimePickerDialog
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import android.view.ContextThemeWrapper
 import android.widget.Toast
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.toggleable
@@ -17,6 +18,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -57,9 +59,19 @@ fun Action(label: String, onClick: () -> Unit) {
     FilledTonalButton(onClick, Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(label) }
 }
 
+/** The activity theme is always light. In the dark app theme, platform dialogs need a dark context. */
+@Composable
+private fun dialogContext(): Context {
+    val context = LocalContext.current
+    val dark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    return remember(context,dark) {
+        if (dark) ContextThemeWrapper(context,android.R.style.Theme_Material_NoActionBar) else context
+    }
+}
+
 @Composable
 fun DateField(label: String, date: LocalDate, onChange: (LocalDate) -> Unit) {
-    val context = LocalContext.current
+    val context = dialogContext()
     OutlinedButton({
         DatePickerDialog(context, { _,y,m,d -> onChange(LocalDate.of(y,m+1,d)) },
             date.year,date.monthValue-1,date.dayOfMonth).show()
@@ -72,7 +84,7 @@ fun DateField(label: String, date: LocalDate, onChange: (LocalDate) -> Unit) {
 
 @Composable
 fun TimeField(label: String, time: LocalTime, onChange: (LocalTime) -> Unit) {
-    val context = LocalContext.current
+    val context = dialogContext()
     OutlinedButton({
         TimePickerDialog(context, { _,h,m -> onChange(LocalTime.of(h,m)) },time.hour,time.minute,true).show()
     }, Modifier.fillMaxWidth().heightIn(min = 48.dp)) {

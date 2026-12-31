@@ -67,6 +67,23 @@ class WorkModelTest {
         assertEquals("Fronleichnam", holidayOn("2026-06-04", "NW"))
     }
 
+    @Test fun berlinObservesItsSingleHolidays() {
+        for ((date, name) in listOf("2020-05-08" to "Tag der Befreiung", "2025-05-08" to "Tag der Befreiung",
+                "2028-06-17" to "Jahrestag des 17. Juni 1953")) {
+            val day = LocalDate.parse(date)
+            assertEquals(name, holiday(day, "BE"))
+            for (state in states - "BE") assertEquals("", holiday(day, state))
+        }
+        assertEquals("", holiday(LocalDate.of(2027, 6, 17), "BE"))
+        assertEquals("", holiday(LocalDate.of(2029, 6, 17), "BE"))
+    }
+
+    @Test fun onlyWorkAndTimeOffLeaveTheTargetOpenByDefault() {
+        for (type in listOf("Krankheit", "Feiertag", "Berufsschule", "Arbeitsfrei")) assertTrue(type, creditsTarget(type))
+        for (type in listOf("Arbeitstag", "Freizeitausgleich", "Dienstreise", "Homeoffice"))
+            assertFalse(type, creditsTarget(type))
+    }
+
     @Test fun calendarYearSeparatesWeekdayTargetsFromHolidayCredits() {
         val year = days(emptyList(), jan, jan.plusYears(1).minusDays(1))
         assertEquals(365, year.size)

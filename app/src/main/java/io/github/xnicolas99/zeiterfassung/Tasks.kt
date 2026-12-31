@@ -160,7 +160,7 @@ fun TasksPage(rows: List<Entry>, date: LocalDate) {
     val writer = rememberWriter()
     var editing by rememberSaveable { mutableStateOf<String?>(null) }
     var manage by rememberSaveable { mutableStateOf<String?>(null) }
-    var day by remember(date) { mutableStateOf(date) }
+    var day by rememberSaveable(date) { mutableStateOf(date) }
     val editingId = editing
     val manager = manage
     if (editingId != null) {

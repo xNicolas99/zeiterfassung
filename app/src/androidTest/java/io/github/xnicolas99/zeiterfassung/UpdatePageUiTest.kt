@@ -9,6 +9,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assume.assumeTrue
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -17,6 +18,9 @@ import java.io.File
 @RunWith(AndroidJUnit4::class)
 class UpdatePageUiTest {
     @get:Rule val ui = createAndroidComposeRule<MainActivity>()
+
+    @Before fun loaded() = ui.awaitJournal()
+
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context = instrumentation.targetContext
     private val installed = context.packageManager.getPackageInfo(context.packageName, 0)
